@@ -253,7 +253,12 @@ The same car two laps later finishes last of four, 24 seconds slower. Never chan
   Pinewood's quick bends. With it on, left and right move the car across the road and the car follows the bends, so
   holding the throttle is enough to get round. It is only on in "New driver", and adds no grip.
 - Automatic gears always give full power. Shifting by hand is never faster.
-- The 20 automatic races and the tests are the check that later changes did not break earlier stages.
+
+## Last check of everything, 2026-12-23
+- All 180 tests pass, and the finished version builds and runs.
+- 20 automatic dry races on Pinewood, 12 cars, 5 laps, level 3: no big crashes, 2.5 light touches and 10 to 27 passes
+  per race. The car that started first won 11 of them, down from 17 in stage 4.
+- One 8-lap race with showers on each track: no big crashes, and nobody stuck in the pits.
 
 ## Known gaps
 - **A steady 60 fps on screen has not been seen.** The browser window was hidden and the computer busy during every
