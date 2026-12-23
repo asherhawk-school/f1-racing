@@ -1,4 +1,3 @@
-import './style.css';
 import * as THREE from 'three';
 import { GroundSounds } from './audio/groundSounds';
 import { STEP } from './config';
@@ -6,6 +5,7 @@ import { GamepadInput, type PadButton } from './input/gamepad';
 import { KeyTimeline } from './input/keyboard';
 import { CarModel, type CarPlace } from './render/carModel';
 import { ChaseCamera } from './render/chaseCamera';
+import { fitRenderer, makeRenderer } from './render/renderer';
 import { SkidMarks, Smoke, slideLevel } from './render/tireMarks';
 import { PadSession } from './session/padSession';
 import type { Game, Session } from './session/session';
@@ -48,10 +48,7 @@ const pad = new GamepadInput();
 
 const view = document.querySelector<HTMLCanvasElement>('#view')!;
 const ui = document.querySelector<HTMLElement>('#ui')!;
-const renderer = new THREE.WebGLRenderer({ canvas: view, antialias: true, powerPreference: 'high-performance' });
-renderer.shadowMap.enabled = true;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.92;
+const renderer = makeRenderer(view);
 
 const model = new CarModel(config);
 const chase = new ChaseCamera();
@@ -60,7 +57,7 @@ const smoke = new Smoke();
 const sounds = new GroundSounds();
 const hud = new Hud(ui, onPad
   ? [['R', 'Back to start'], ['L', 'Go to Pinewood']]
-  : [['R', 'Back on the road'], ['Enter', 'New lap'], ['L', 'Go to the test pad']]);
+  : [['R', 'Back on the road'], ['Enter', 'New lap'], ['V', 'Watch the AI learn'], ['L', 'Go to the test pad']]);
 const graphs = new LiveGraphs(ui);
 
 let playerHelp: Help | null = null;
@@ -125,7 +122,7 @@ function changeHelp(change: () => void): void {
   localStorage.setItem(HELP_KEY, JSON.stringify(sim.help));
 }
 
-const commands: Record<PadButton | 'graphs' | 'menu' | 'sound' | 'keys' | 'place', () => void> = {
+const commands: Record<PadButton | 'graphs' | 'menu' | 'sound' | 'keys' | 'place' | 'learn', () => void> = {
   reset: () => { if (!paused) session.reset(); },
   restart: () => { setPaused(false); session.restart(); },
   pause: () => setPaused(!paused),
@@ -136,11 +133,12 @@ const commands: Record<PadButton | 'graphs' | 'menu' | 'sound' | 'keys' | 'place
   menu: () => menu.toggle(),
   sound: () => { sounds.muted = !sounds.muted; hud.toast(sounds.muted ? 'Sound off' : 'Sound on', '', 1); },
   keys: () => hud.toggleKeys(),
+  learn: () => { if (!onPad) { location.hash = 'learn'; location.reload(); } },
   place: () => { location.hash = onPad ? '' : 'pad'; location.reload(); },
 };
 const KEY_COMMANDS: Record<string, keyof typeof commands> = {
   KeyR: 'reset', Enter: 'restart', KeyP: 'pause', Escape: 'pause', Digit1: 'traction', Digit2: 'brakes', Digit3: 'slide',
-  KeyG: 'graphs', KeyT: 'menu', KeyM: 'sound', KeyH: 'keys', KeyL: 'place',
+  KeyG: 'graphs', KeyT: 'menu', KeyM: 'sound', KeyH: 'keys', KeyL: 'place', KeyV: 'learn',
 };
 
 const typing = (e: Event) => e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox';
@@ -185,11 +183,7 @@ function step(stepTime: number): void {
 
 // --- Drawing ---
 function resize(): void {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  const affordable = Math.sqrt((config.graphics.megapixels * 1e6) / (w * h));
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2, affordable));
-  renderer.setSize(w, h, false);
+  const { w, h } = fitRenderer(renderer, config.graphics.megapixels);
   chase.camera.aspect = w / h;
   chase.camera.updateProjectionMatrix();
 }

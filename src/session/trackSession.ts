@@ -1,16 +1,19 @@
 /** Hot laps on a track, against the ghost of your best one. */
 import type * as THREE from 'three';
+import { AiDriver, LEVELS } from '../ai/driver';
+import { learnedFor } from '../ai/learned';
 import { STEP } from '../config';
 import { Records, tuningName, type BestLap } from '../records';
 import { CarModel, type CarPlace } from '../render/carModel';
 import { TrackWorld } from '../render/track';
-import { speedOf, type Controls } from '../sim/car';
+import { speedOf, type CarState, type Controls } from '../sim/car';
 import type { RawInput } from '../sim/controls';
 import { Ghost, GhostRecorder, type GhostPose } from '../sim/ghost';
 import { ROAD, newPoint } from '../sim/ground';
 import { LapTimer } from '../sim/lapTimer';
 import { clamp } from '../sim/math';
 import { TrackDriver } from '../sim/trackDriver';
+import type { Start } from '../sim/simulation';
 import type { Track } from '../track/build';
 import type { TrackGround } from '../track/ground';
 import { speedPlan } from '../track/pace';
@@ -34,7 +37,7 @@ export class TrackSession implements Session {
   private ghostPlace = 0;
   private last: { time: number; counts: boolean } | null = null;
   private waiting = true;
-  private driver: TrackDriver | null = null;
+  private driver: { drive(car: CarState): Controls } | null = null;
   private stuckFor = 0;
   private wrongFor = 0;
   private gap: number | null = null;
@@ -57,7 +60,15 @@ export class TrackSession implements Session {
     this.ghostCar = new CarModel(game.config, true);
     this.ghostCar.root.visible = false;
     this.world.scene.add(this.ghostCar.root);
-    this.tests = [{ name: `Laps of ${track.name}`, run: () => this.watchLaps() }];
+    this.tests = [{ name: 'Middle of the road', run: () => this.watch(new TrackDriver(ground, game.config, 0.9), 'Test driver') }];
+    const learned = learnedFor(track);
+    if (learned) {
+      const { skill } = learned.snapshots[learned.snapshots.length - 1];
+      LEVELS.forEach((limit, k) => this.tests.push({
+        name: `AI, level ${k + 1}`,
+        run: () => { const ai = new AiDriver(ground, skill, game.config, limit); this.watch(ai, `AI, level ${k + 1}`, ai.startAt(this.startSample())); },
+      }));
+    }
     this.tuning = tuningName(game.config);
     this.loadBest();
   }
@@ -67,11 +78,16 @@ export class TrackSession implements Session {
     this.ghost = this.best ? new Ghost(this.best.ghost, this.best.time) : null;
   }
 
-  private rollingStart(effort: number): void {
+  /** Just out of the last corner. */
+  private startSample(): number {
     const t = this.track;
-    const i = (t.corners[t.corners.length - 1].to + Math.round(12 / t.gap)) % t.count;
-    const speed = speedPlan(t, this.game.config, effort)[i];
-    this.game.place({ x: t.x[i], y: t.y[i], heading: t.heading[i], speed, place: i });
+    return (t.corners[t.corners.length - 1].to + Math.round(12 / t.gap)) % t.count;
+  }
+
+  private rollingStart(from?: Start): void {
+    const t = this.track;
+    const i = this.startSample();
+    this.game.place(from ?? { x: t.x[i], y: t.y[i], heading: t.heading[i], speed: speedPlan(t, this.game.config, 0.85)[i], place: i });
     this.timer.begin(i * t.gap);
     this.panel.clearSectors();
     this.gap = null;
@@ -85,7 +101,7 @@ export class TrackSession implements Session {
   /** A fresh lap from a rolling start out of the last corner. */
   restart(): void {
     this.takeOver();
-    this.rollingStart(0.85);
+    this.rollingStart();
     this.waiting = true;
     this.game.hud.message('Press throttle to go', this.best ? `Rolling start. Beat ${lapText(this.best.time)}` : 'Rolling start. The clock starts at the line');
   }
@@ -101,13 +117,13 @@ export class TrackSession implements Session {
     this.stuckFor = this.wrongFor = 0;
   }
 
-  private watchLaps(): void {
+  private watch(driver: NonNullable<typeof this.driver>, name: string, from?: Start): void {
     this.game.testing(true);
-    this.driver = new TrackDriver(this.ground, this.game.config, 0.9);
-    this.rollingStart(0.88);
+    this.driver = driver;
+    this.rollingStart(from);
     this.waiting = false;
     this.game.hud.message(null);
-    this.game.hud.toast('Test driver', 'Press any driving key to take over', 4);
+    this.game.hud.toast(name, 'Press any driving key to take over', 4);
   }
 
   takeOver(): void {
