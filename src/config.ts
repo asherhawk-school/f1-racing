@@ -43,6 +43,16 @@ const table = {
     spinInertia: [1.4, 0.5, 4, 0.1, 'Resistance of one wheel to spinning up, kg m2'],
     rollingResistance: [0.01, 0, 0.04, 0.001, 'Rolling drag as a share of weight'],
   },
+  surface: {
+    curbGrip: [0.94, 0.5, 1, 0.01, 'Grip on curbs, as a share of road grip'],
+    curbRipple: [0.16, 0, 0.6, 0.01, 'How hard curb ridges bounce the wheels'],
+    grassGrip: [0.5, 0.2, 1, 0.01, 'Grip on grass, as a share of road grip'],
+    grassDrag: [0.07, 0, 0.5, 0.01, 'Drag from grass, as a share of weight'],
+    gravelGrip: [0.55, 0.2, 1, 0.01, 'Grip on gravel, as a share of road grip'],
+    gravelDrag: [0.36, 0, 0.8, 0.01, 'Drag from gravel, as a share of weight'],
+    wallBounce: [0.2, 0, 0.8, 0.05, 'How much speed comes back off a wall'],
+    wallScrape: [0.25, 0, 1, 0.05, 'Friction when sliding along a wall'],
+  },
   brakes: {
     maxForce: [46_000, 10_000, 80_000, 1_000, 'Total brake force with the pedal on the floor, N'],
     frontShare: [0.57, 0.4, 0.8, 0.01, 'Share of braking done by the front wheels'],
@@ -97,7 +107,7 @@ const table = {
 } as const satisfies Record<string, Record<string, Entry>>;
 
 type Table = typeof table;
-export type Config = { [G in keyof Table]: { [K in keyof Table[G]]: number } };
+export type Config = { -readonly [G in keyof Table]: { -readonly [K in keyof Table[G]]: number } };
 
 /** A fresh copy of the numbers above. Physics takes this as an argument and never reads globals. */
 export function defaultConfig(): Config {

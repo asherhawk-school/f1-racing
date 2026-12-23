@@ -1,5 +1,5 @@
 /**
- * The car. Four wheels on flat ground, each with its own weight, slip and grip.
+ * The car. Four wheels, each with its own weight, slip and grip.
  *
  * This file has no graphics, no clock, no randomness and no globals, so the
  * same code runs in the browser and in Node, and the same inputs always give
@@ -8,8 +8,12 @@
  * Axes: x and y are the ground plane, heading 0 points along +x, and positive
  * heading turns left. In the car's own frame, forward is +x and left is +y.
  * Positive steering is left.
+ *
+ * The car always stays on the ground. Slopes and banking pull it downhill, dips
+ * press it into the road and crests make it light.
  */
 import { GRAVITY, STEP, SUBSTEPS, type Config } from '../config';
+import { FLAT, ROAD, newPoint, type Ground, type SurfaceKind } from './ground';
 import { DEG, approach, clamp } from './math';
 import { gripCurve, gripPerSlip } from './tire';
 
@@ -47,6 +51,7 @@ export interface Wheel {
   forceLong: number; // N, along the wheel
   forceSide: number; // N, across the wheel, positive left
   gripUsed: number; // force made divided by the most this tire could make right now, 0 to 1
+  surface: SurfaceKind; // what the tire is on
 }
 
 export interface CarState {
@@ -62,13 +67,27 @@ export interface CarState {
   wheels: [Wheel, Wheel, Wheel, Wheel];
   tractionActive: boolean;
   brakeHelpActive: boolean;
+  z: number; // ground height under the car, m
+  slopeX: number; // ground slope under the car, rise per meter along world x and y
+  slopeY: number;
+  heave: number; // smoothed push from dips (+) and crests (-), m/s2
+  place: number; // where on the track the car is, used by Ground to find it again
+  impact: number; // speed into a wall during the last step, m/s. 0 = no contact.
 }
 
+/** The body as a rectangle, for hitting walls. */
+export const BODY = { front: 2.75, rear: 2.35, half: 0.95 };
+
 const newWheel = (): Wheel => ({
-  spin: 0, load: 0, slip: 0, slipLong: 0, slipSide: 0, forceLong: 0, forceSide: 0, gripUsed: 0,
+  spin: 0, load: 0, slip: 0, slipLong: 0, slipSide: 0, forceLong: 0, forceSide: 0, gripUsed: 0, surface: ROAD,
 });
 
-export function createCar(c: Config, x = 0, y = 0, heading = 0, speed = 0): CarState {
+// Scratch space, so a step creates no garbage. Always filled before it is read.
+const here = newPoint();
+const under = [newPoint(), newPoint(), newPoint(), newPoint()] as const;
+
+export function createCar(c: Config, x = 0, y = 0, heading = 0, speed = 0, ground: Ground = FLAT, place = 0): CarState {
+  ground.sample(x, y, place, c, here);
   const car: CarState = {
     x, y, heading,
     vx: Math.cos(heading) * speed,
@@ -77,6 +96,7 @@ export function createCar(c: Config, x = 0, y = 0, heading = 0, speed = 0): CarS
     wheels: [newWheel(), newWheel(), newWheel(), newWheel()],
     tractionActive: false,
     brakeHelpActive: false,
+    z: here.height, slopeX: here.slopeX, slopeY: here.slopeY, heave: 0, place: here.place, impact: 0,
   };
   for (const w of car.wheels) w.spin = speed / c.tire.radius;
   updateLoads(car, c, speed);
@@ -117,7 +137,9 @@ export function steeringLimit(c: Config, speed: number): number {
 function updateLoads(car: CarState, c: Config, forwardSpeed: number): void {
   const v = Math.max(0, forwardSpeed); // wings do nothing useful going backward
   const down = downforcePer(c) * v * v;
-  const weight = c.car.mass * GRAVITY;
+  // Weight pressing square onto the road: a little less on a slope, more in a dip, less over a crest.
+  const steep = 1 + car.slopeX * car.slopeX + car.slopeY * car.slopeY;
+  const weight = (c.car.mass * Math.max(0, GRAVITY + car.heave)) / Math.sqrt(steep);
   const shiftLong = (c.car.mass * car.accelLong * c.car.cgHeight) / c.car.wheelbase;
   const total = weight + down;
   const front = clamp(weight * c.car.frontWeight + down * c.aero.frontShare - shiftLong, 0, total);
@@ -133,7 +155,7 @@ function updateLoads(car: CarState, c: Config, forwardSpeed: number): void {
 }
 
 /** Advance the car by one fixed step of 1/120 s. */
-export function stepCar(car: CarState, input: Controls, help: Help, c: Config): void {
+export function stepCar(car: CarState, input: Controls, help: Help, c: Config, ground: Ground = FLAT): void {
   const dt = STEP / SUBSTEPS;
   const steer = clamp(input.steer, -1, 1);
   const throttle = clamp(input.throttle, 0, 1);
@@ -151,6 +173,7 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config): 
 
   car.tractionActive = false;
   car.brakeHelpActive = false;
+  readGround(car, c, ground, toFront, toRear, halfTrack);
 
   for (let sub = 0; sub < SUBSTEPS; sub++) {
     const cos = Math.cos(car.heading);
@@ -211,7 +234,7 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config): 
         ? (car.wheels[FL].load + car.wheels[FR].load) / 2
         : (car.wheels[RL].load + car.wheels[RR].load) / 2;
       const uneven = axleMean > 1 ? w.load / axleMean - 1 : 0;
-      const maxForce = c.tire.grip * (1 - loadSensitivity * uneven) * w.load;
+      const maxForce = c.tire.grip * under[i].grip * under[i].ripple * (1 - loadSensitivity * uneven) * w.load;
 
       // Torques on the wheel.
       let driveTorque = 0;
@@ -274,8 +297,10 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config): 
       w.forceSide = fs;
       w.gripUsed = w.load > 1 ? gripCurve(slip, slideGrip, falloff) : 0;
 
-      const fx = fl * cs - fs * sn;
-      const fy = fl * sn + fs * cs;
+      // Grass and gravel drag on the tire whichever way it is moving.
+      const plow = (under[i].drag * w.load) / Math.max(Math.hypot(cx, cy), 1);
+      const fx = fl * cs - fs * sn - plow * cx;
+      const fy = fl * sn + fs * cs - plow * cy;
       forceX += fx;
       forceY += fy;
       torque += px * fy - py * fx;
@@ -291,11 +316,73 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config): 
     const ay = forceY / mass;
     car.accelLong += (ax - car.accelLong) * shiftBlend;
     car.accelSide += (ay - car.accelSide) * shiftBlend;
-    car.vx += (ax * cos - ay * sin) * dt;
-    car.vy += (ax * sin + ay * cos) * dt;
+    // Gravity pulls downhill. On a banked corner that is toward the inside.
+    const downhill = Math.max(0, GRAVITY + car.heave) / (1 + car.slopeX * car.slopeX + car.slopeY * car.slopeY);
+    car.vx += (ax * cos - ay * sin - downhill * car.slopeX) * dt;
+    car.vy += (ax * sin + ay * cos - downhill * car.slopeY) * dt;
     car.yawRate += (torque / yawInertia) * dt;
     car.x += car.vx * dt;
     car.y += car.vy * dt;
     car.heading += car.yawRate * dt;
+  }
+  hitWalls(car, c, ground);
+}
+
+/** Look at the ground under the car and under each wheel. Once per step is plenty. */
+function readGround(car: CarState, c: Config, ground: Ground, toFront: number, toRear: number, halfTrack: number): void {
+  ground.sample(car.x, car.y, car.place, c, here);
+  // How fast the slope changes along the way the car is going is what presses it down or lifts it.
+  const bend = (car.vx * (here.slopeX - car.slopeX) + car.vy * (here.slopeY - car.slopeY)) / STEP;
+  car.heave += (clamp(bend, -1.5 * GRAVITY, 3 * GRAVITY) - car.heave) * (1 - Math.exp(-STEP / c.car.weightShiftTime));
+  car.z = here.height;
+  car.slopeX = here.slopeX;
+  car.slopeY = here.slopeY;
+  car.place = here.place;
+  const cos = Math.cos(car.heading);
+  const sin = Math.sin(car.heading);
+  for (const i of WHEELS) {
+    const px = i <= FR ? toFront : -toRear;
+    const py = i === FL || i === RL ? halfTrack : -halfTrack;
+    ground.sample(car.x + px * cos - py * sin, car.y + px * sin + py * cos, car.place, c, under[i]);
+    car.wheels[i].surface = under[i].kind;
+  }
+}
+
+/** Bounce the corners of the car off walls. Nothing breaks, but it costs speed. */
+function hitWalls(car: CarState, c: Config, ground: Ground): void {
+  car.impact = 0;
+  ground.sample(car.x, car.y, car.place, c, here);
+  if (here.gap > 4) return;
+  for (let k = 0; k < 4; k++) {
+    const cos = Math.cos(car.heading);
+    const sin = Math.sin(car.heading);
+    const px = k < 2 ? BODY.front : -BODY.rear;
+    const py = k % 2 === 0 ? BODY.half : -BODY.half;
+    const rx = px * cos - py * sin;
+    const ry = px * sin + py * cos;
+    ground.sample(car.x + rx, car.y + ry, car.place, c, here);
+    if (here.gap >= 0) continue;
+    const nx = here.wallX;
+    const ny = here.wallY;
+    car.x -= nx * here.gap;
+    car.y -= ny * here.gap;
+    // Speed of this corner of the car, into the wall and along it.
+    const cvx = car.vx - car.yawRate * ry;
+    const cvy = car.vy + car.yawRate * rx;
+    const into = cvx * nx + cvy * ny;
+    if (into >= 0) continue;
+    car.impact = Math.max(car.impact, -into);
+    const armN = rx * ny - ry * nx;
+    const push = (-(1 + c.surface.wallBounce) * into) / (1 / c.car.mass + (armN * armN) / c.car.yawInertia);
+    const tx = -ny;
+    const ty = nx;
+    const armT = rx * ty - ry * tx;
+    const stick = -(cvx * tx + cvy * ty) / (1 / c.car.mass + (armT * armT) / c.car.yawInertia);
+    const rub = clamp(stick, -c.surface.wallScrape * push, c.surface.wallScrape * push);
+    const jx = push * nx + rub * tx;
+    const jy = push * ny + rub * ty;
+    car.vx += jx / c.car.mass;
+    car.vy += jy / c.car.mass;
+    car.yawRate += (rx * jy - ry * jx) / c.car.yawInertia;
   }
 }

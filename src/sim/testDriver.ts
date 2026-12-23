@@ -24,15 +24,10 @@ export const circleStart = (circle: Circle, speed: number) => ({
   x: circle.x + circle.radius, y: circle.y, heading: Math.PI / 2, speed,
 });
 
-/** Steering that follows a circle to the left. */
-export function steerCircle(car: CarState, circle: Circle, c: Config): number {
+/** The steering that makes the front tires push sideways this hard, in m/s2, positive left. */
+export function steerForForce(car: CarState, wanted: number, c: Config): number {
   const speed = speedOf(car);
-  const out = circleError(car, circle);
-  const around = Math.atan2(car.y - circle.y, car.x - circle.x) + Math.PI / 2;
-  const drift = speed * Math.sin(wrapAngle(around - Math.atan2(car.vy, car.vx))); // m/s outward
-  const wanted = (speed * speed) / circle.radius + 6 * out + 5 * drift;
-
-  // Turn the wanted cornering force into a front slip angle by running the grip curve backward.
+  // Turn the wanted force into a front slip angle by running the grip curve backward.
   const share = clamp(wanted / cornerLimit(c, speed), -0.999, 0.999);
   const peaks = Math.abs(share) < 1e-4 ? 0 : (1 - Math.sqrt(1 - share * share)) / share;
   const toFront = c.car.wheelbase * (1 - c.car.frontWeight);
@@ -42,6 +37,17 @@ export function steerCircle(car: CarState, circle: Circle, c: Config): number {
   const side = -car.vx * sin + car.vy * cos;
   const travel = Math.atan2(side + car.yawRate * toFront, Math.max(forward, 1));
   return clamp((travel + peaks * c.tire.peakAngleFront * DEG) / steeringLimit(c, speed), -1, 1);
+}
+
+/** Steering that follows a circle to the left. */
+export function steerCircle(car: CarState, circle: Circle, c: Config): number {
+  const speed = speedOf(car);
+  const out = circleError(car, circle);
+  const around = Math.atan2(car.y - circle.y, car.x - circle.x) + Math.PI / 2;
+  const drift = speed * Math.sin(wrapAngle(around - Math.atan2(car.vy, car.vx))); // m/s outward
+  const wanted = (speed * speed) / circle.radius + 6 * out + 5 * drift;
+
+  return steerForForce(car, wanted, c);
 }
 
 /** Follows a circle while creeping up in speed until the car can no longer hold it. */
