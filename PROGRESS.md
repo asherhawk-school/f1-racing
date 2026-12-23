@@ -9,6 +9,8 @@ The plan is in [f1-racing-plan.md](f1-racing-plan.md).
     npm test         # automatic tests
     npm run build    # finished version in dist/
     npm run practice # teach the AI Pinewood again, about 8 minutes on a busy 8-core Mac
+    npm run practice -- --race   # the same for the driver used in races
+    npm run races    # 20 automatic races, about 4 minutes on a busy 8-core Mac
 
 ## Stage 1: one car on a test pad (done)
 
@@ -89,9 +91,9 @@ If two corners do not fit, the error names them. A changed track starts with a f
 
 | Done when | State |
 |---|---|
-| Improves its first clean lap by at least 10% | Pass, 20.8%: from 1:06.746 to 0:52.890 |
+| Improves its first clean lap by at least 10% | Pass, 22.1%: from 1:06.152 to 0:51.517 |
 | 20 clean laps in a row | Pass, at the highest level |
-| Beats your best time at its highest level | **Needs a time from you.** Its best is 0:52.890 |
+| Beats your best time at its highest level | **Needs a time from you.** Its best is 0:51.517 |
 
 ### Built
 - Practice program: `npm run practice`. The same physics with no graphics, on several cores at low priority.
@@ -112,13 +114,17 @@ Leaving the track with all four wheels or touching a wall makes a lap worthless,
 ### Results
 | Driver | Lap |
 |---|---|
-| Its first clean lap, 70% of the grip | 1:06.746 |
-| No practice: the smoothest line and the highest single grip share that stays on the road (88%) | 0:55.548 |
-| After 5,044 laps, level 5 | 0:52.890 |
-| Level 4, 3, 2, 1 | 0:54.864, 0:57.607, 1:00.832, 1:05.675 |
+| Its first clean lap, 70% of the grip | 1:06.152 |
+| No practice: the smoothest line and the highest single grip share that stays on the road (88%) | 0:55.175 |
+| After 5,010 laps, level 5 | 0:51.517 |
+| Level 4, 3, 2, 1 | 0:53.267, 0:55.648, 0:58.432, 1:02.496 |
 
-The 20.8% starts from a careful first lap. Against the best lap that needs no practice, what it learned is worth
-2.7 seconds, or 4.8%. Most of the gain came in the first 3,000 laps.
+The 22.1% starts from a careful first lap. Against the best lap that needs no practice, what it learned is worth
+3.7 seconds, or 6.6%.
+
+These are from a second round of practice, made during stage 4. The first driver pressed the throttle too lightly
+below about 190 km/h, because the code took full power to be available at any speed. It drove the same car, only
+slower than it could: 0:52.890 at best.
 
 ### Choices worth knowing
 - The AI has every driving help switched off. It only turns the wheel and presses the pedals.
@@ -126,8 +132,49 @@ The 20.8% starts from a careful first lap. Against the best lap that needs no pr
 - Change the track or the physics and the driver must practice again. A changed track is noticed: a test fails
   and the learning screen says so. Changed physics makes a test fail if the lap no longer matches.
 
+## Stage 4: racing other cars (built, one item needs a person)
+
+| Done when | State |
+|---|---|
+| 20 automatic races, under 2 big crashes each on average | Pass: none in 20 races |
+| Position changes in every race | Pass: 14 to 28 per race, 21 on average |
+| 12 cars at 60 fps | **Not confirmed.** A frame costs 12.5 to 15 ms, and 60 fps allows 16.7. The slowest tenth took up to 17.7 |
+
+The 20 races had 12 cars, 5 laps, level 3 and a shuffled grid. A big crash is a hit of 25 km/h or more between cars
+or into a wall, or a car that had to be put back on the road. A pass counts if it lasts 3 seconds, and the first
+10 seconds after the start do not count. Lighter touches averaged 5.8 a race.
+
+| Cars | Races | Big crashes | Passes per race | Races without a pass |
+|---|---|---|---|---|
+| 4 | 4 of 3 laps | 0 | 1.0 | 2 |
+| 8 | 6 of 3 laps | 0 | 8.2 | 0 |
+| 12 | 20 of 5 laps | 0 | 20.8 | 0 |
+
+### Built
+- Slipstream, dirty air and contact in the shared physics, with sliders for all of it
+- Race screen, key N: 4, 8 or 12 cars, 3, 5 or 12 laps, seven speeds, and a start from the front, middle or back
+- Grid, five start lights, positions, gaps, passes, a warning for a car beside you, and results
+- Eleven made-up rivals in six made-up teams, using the plan's five personalities
+- `npm run races`. Options after `--`: `--races 20 --cars 12 --laps 5 --level 3 --seed 1 --details`,
+  and `--set traffic.dragCut=0.6` to try other numbers
+
+### How the AI races
+1. It has its own practiced driver, which may never put a wheel on grass or gravel. Alone it laps in 0:55.66 at level 5,
+   4.1 seconds slower than the hot-lap driver. The hot-lap line drops a wheel on the grass while braking, and a race car
+   that braked a little differently there spun.
+2. Twelve times a second it imagines a handful of paths about 2.5 seconds ahead, works out how fast each can be driven
+   and where the others will be, and takes the best one. Passing, following and leaving space all come out of that.
+3. It learns how closely each car follows the racing line, so it leaves room for people who do not.
+4. A defender covers the inside once per corner. A mistake is braking a little late, and the physics decides the rest.
+
+### Choices worth knowing
+- AI cars get the same physics and numbers as you. In races they use slide help, which you have too, and nothing else.
+- Nobody slows down to wait for you. Rookie and Easy use less of the grip than level 1.
+- R in a race puts you back at the edge of the road once there is a gap.
+- Race settings are saved in the browser. The game now runs on port 5191, because another project used the old one.
+
 ## Next
-Stage 4: racing other cars. Not started.
+Stage 5: strategy, with tires and pit stops. Not started.
 
 ## Known gaps
 - No gears yet. Power goes straight to the wheels, so "automatic gears" help waits for them.
@@ -136,11 +183,16 @@ Stage 4: racing other cars. Not started.
 - Steering wheels are not supported yet, only standard gamepads.
 - The gamepad was tested with a simulated one, not a real one.
 - The sounds have not been judged by ear.
-- A steady 60 fps on Pinewood has not been confirmed. The test computer was busy and in low power mode each time.
-  Before far trees were simplified, a frame cost about 8 ms, and 12 ms at the worst spot; 60 fps allows 16.7.
-  Press G to see the live frame rate. Stage 4 needs 12 cars at 60 fps, so measure again on a quiet computer first.
-- The AI puts two wheels on the grass on some straights and corner exits. Track limits allow it, since the other two stay on the road.
-- The AI has only practiced alone. Traffic comes in stage 4, and rain in stage 6.
+- A steady 60 fps has not been seen live. The test computer was busy and in low power mode each time, and the game's
+  window was covered. The frame costs in stage 4 were timed one frame at a time under those conditions.
+  Press G to see the live frame rate. Lowering "megapixels" in the developer menu helps a little.
+- The car in front usually wins: the race winner started first in 17 of the 20 automatic races, since nothing but speed
+  separates the cars yet. Tires and pit stops in stage 5 should change that.
+- With only 4 cars, some races have no passes after the start.
+- A test player who weaved across the road and braked very early took one hard hit in each of three runs of 70 seconds.
+- Races have no penalties, false starts or track limits yet. Those come in stage 7.
+- The hot-lap AI puts two wheels on the grass on some straights and corner exits. Track limits allow it, since the other two stay on the road.
+- The AI practiced alone. It handles traffic by planning, not by learning. Rain comes in stage 6.
 - With traction control low, the on-off keyboard driver slid off Pinewood when pushing. High is the easiest way to start.
 - With traction control off, full throttle on a keyboard spins the car easily. That is the real behavior of 750 kW.
 
@@ -154,6 +206,7 @@ Stage 4: racing other cars. Not started.
 | `src/session/` | What happens on the test pad and on a track |
 | `src/render/` | Test pad, track, car, camera, marks and smoke |
 | `src/ai/`, `scripts/practice.js` | The AI driver, how it learns, and the practice program |
+| `src/race/`, `scripts/races.js` | Race rules, drivers and teams, and the automatic races |
 | `src/learn/` | The "watch it learn" screen |
 | `src/records.ts` | Saving best laps |
 | `src/ui/`, `src/audio/` | Graphs, readouts, timing, map, developer menu, ground sounds |
