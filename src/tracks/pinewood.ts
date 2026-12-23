@@ -10,6 +10,8 @@ import type { TrackSource } from '../track/source';
 export const pinewood: TrackSource = {
   id: 'pinewood',
   name: 'Pinewood',
+  theme: 'forest',
+  about: 'Hilly forest with quick direction changes',
   width: 13,
   verge: 8,
   corners: [
@@ -33,6 +35,7 @@ export const pinewood: TrackSource = {
     { after: 'Homestead', along: 0.78, height: 40 },
   ],
   startLine: { after: 'Homestead', along: 0.38 },
+  pit: { after: 'Homestead', from: 50, to: 590, side: 'right' },
   sectors: [{ after: 'Ripple 4', along: 0.35 }, { after: "Crow's Nest", along: 0.5 }],
   seed: 7,
 };

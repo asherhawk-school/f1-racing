@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { defaultConfig } from '../src/config';
-import { CURB, GRASS, GRAVEL, ROAD, newPoint } from '../src/sim/ground';
+import { CURB, GRASS, GRAVEL, PAVING, PIT, ROAD, SAND, newPoint } from '../src/sim/ground';
 import { buildTrack } from '../src/track/build';
 import { TrackGround } from '../src/track/ground';
 import { speedPlan } from '../src/track/pace';
+import { TRACKS } from '../src/tracks';
 import { pinewood } from '../src/tracks/pinewood';
 
 const track = buildTrack(pinewood);
@@ -54,22 +55,6 @@ describe('Pinewood', () => {
       const bend = (track.slope[(i + 1) % track.count] - track.slope[(i + track.count - 1) % track.count]) / (2 * track.gap);
       expect(bend * v[i] * v[i]).toBeGreaterThan(-0.9 * 9.81);
     }
-  });
-
-  test('no part of the track runs into another part', () => {
-    let closest = Infinity;
-    for (let i = 0; i < track.count; i += 5) {
-      for (const side of [0, 1] as const) {
-        const p = beside(i, (side === 0 ? 1 : -1) * (track.wall[side][i] + 3));
-        for (let k = 0; k < track.count; k += 5) {
-          const apart = Math.min(Math.abs(k - i), track.count - Math.abs(k - i));
-          if (apart < 90) continue;
-          const reach = Math.max(track.wall[0][k], track.wall[1][k]) + 3;
-          closest = Math.min(closest, Math.hypot(track.x[k] - p.x, track.y[k] - p.y) - reach);
-        }
-      }
-    }
-    expect(closest).toBeGreaterThan(0);
   });
 });
 
@@ -134,5 +119,62 @@ describe('ground under the car', () => {
         expect(Math.abs(mid.slopeY - (read(p.x, p.y + e).height - read(p.x, p.y - e).height) / (2 * e))).toBeLessThan(0.01);
       }
     }
+  });
+});
+
+describe.each(TRACKS.map((t) => t.id))('%s', (id) => {
+  const t = buildTrack(TRACKS.find((k) => k.id === id)!);
+  const g = new TrackGround(t);
+  const spot = (i: number, side: number) => ({ x: t.x[i] - Math.sin(t.heading[i]) * side, y: t.y[i] + Math.cos(t.heading[i]) * side });
+  const under = (i: number, side: number) => {
+    const p = spot(i, side);
+    const out = newPoint();
+    g.sample(p.x, p.y, i, c, out);
+    return out;
+  };
+
+  test('is a smooth loop that never runs into itself', () => {
+    let closest = Infinity;
+    for (let i = 0; i < t.count; i++) expect(Math.abs(t.curve[(i + 1) % t.count] - t.curve[i])).toBeLessThan(0.0065);
+    for (let i = 0; i < t.count; i += 5) {
+      for (const side of [0, 1] as const) {
+        const p = spot(i, (side === 0 ? 1 : -1) * (t.wall[side][i] + 3));
+        for (let k = 0; k < t.count; k += 5) {
+          const apart = Math.min(Math.abs(k - i), t.count - Math.abs(k - i));
+          if (apart < 90) continue;
+          closest = Math.min(closest, Math.hypot(t.x[k] - p.x, t.y[k] - p.y) - Math.max(t.wall[0][k], t.wall[1][k]) - 3);
+        }
+      }
+    }
+    expect(closest).toBeGreaterThan(0);
+  });
+
+  test('has a pit lane you can drive into, with a wall in between and 12 boxes', () => {
+    const { pit } = t;
+    const at = (past: number) => (pit.from + past) % t.count;
+    for (let past = 14; past < pit.span - 14; past += 7) {
+      expect(under(at(past), pit.sign * pit.lane).kind).toBe(PIT);
+      expect(under(at(past), pit.sign * pit.lane).gap, `lane at ${past}`).toBeGreaterThan(1.5);
+    }
+    const middle = at(pit.span / 2);
+    const onRoad = under(middle, pit.sign * (pit.wallNear - 1));
+    const inLane = under(middle, pit.sign * (pit.wallFar + 1));
+    expect(onRoad.gap).toBeCloseTo(1, 1);
+    expect(inLane.gap).toBeCloseTo(1, 1);
+    // Each face pushes away from the wall.
+    expect(onRoad.wallX * inLane.wallX + onRoad.wallY * inLane.wallY).toBeCloseTo(-1, 3);
+    expect(pit.boxes.length).toBe(12);
+    for (const box of pit.boxes) {
+      const past = g.inPits(box);
+      expect(past).toBeGreaterThan(pit.limitFrom + 20);
+      expect(past).toBeLessThan(pit.limitTo - 20);
+      expect(under(box, pit.sign * pit.box).gap).toBeGreaterThan(1.5);
+    }
+  });
+
+  test('has the right kind of ground beside the road', () => {
+    const past = (t.corners[0].from + t.count - 60) % t.count;
+    const side = t.pit.side === 0 ? -1 : 1;
+    expect(under(past, side * (t.half[past] + 1.6)).kind).toBe({ forest: GRASS, city: PAVING, desert: SAND }[t.theme]);
   });
 });

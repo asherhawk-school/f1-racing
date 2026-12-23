@@ -29,9 +29,25 @@ export interface Spot {
   along: number;
 }
 
+/** What the land around the track looks like, and what is beside the road. */
+export type Theme = 'forest' | 'city' | 'desert';
+
+/** The pit lane runs beside one straight. */
+export interface PitSource {
+  /** The corner before that straight. */
+  after: string;
+  /** Meters past the end of that corner where the way in opens, and where the way out closes. */
+  from: number;
+  to: number;
+  side: 'left' | 'right';
+}
+
 export interface TrackSource {
   id: string;
   name: string;
+  theme: Theme;
+  /** One line about the track, for menus. */
+  about: string;
   /** Usual road width, m. */
   width: number;
   /** Usual distance from road to wall, m. */
@@ -40,6 +56,7 @@ export interface TrackSource {
   /** Extra height points between corners, for crests and dips. */
   hills: (Spot & { height: number })[];
   startLine: Spot;
+  pit: PitSource;
   /** Where sector 1 and sector 2 end. */
   sectors: [Spot, Spot];
   /** Changes the random forest. */

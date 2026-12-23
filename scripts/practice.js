@@ -3,6 +3,7 @@
  *
  *   npm run practice
  *   npm run practice -- --laps 5000 --seed 1 --cores 8
+ *   npm run practice -- --track harbor
  *   npm run practice -- --race     learn a line for racing, with every wheel on the road
  *
  * It runs at low priority, and leaves two cores free unless told otherwise.
@@ -17,20 +18,22 @@ import { practice } from '../src/ai/practice';
 import { defaultConfig } from '../src/config';
 import { buildTrack } from '../src/track/build';
 import { TrackGround } from '../src/track/ground';
-import { pinewood } from '../src/tracks/pinewood';
+import { TRACKS } from '../src/tracks';
 
-const track = buildTrack(pinewood);
+const { values } = parseArgs({ options: { track: { type: 'string', default: 'pinewood' }, laps: { type: 'string', default: '5000' }, seed: { type: 'string', default: '1' }, cores: { type: 'string' }, race: { type: 'boolean', default: false }, out: { type: 'string' } } });
+const source = TRACKS.find((t) => t.id === values.track);
+if (!source) throw new Error(`There is no track called ${values.track}. Choose from ${TRACKS.map((t) => t.id).join(', ')}`);
+const track = buildTrack(source);
 
 if (!isMainThread) {
   const ground = new TrackGround(track);
   const config = defaultConfig();
   parentPort.on('message', ({ id, job }) => parentPort.postMessage({ id, result: attemptLap(ground, job.skill, config, job.options) }));
 } else {
-  const { values } = parseArgs({ options: { laps: { type: 'string', default: '5000' }, seed: { type: 'string', default: '1' }, cores: { type: 'string' }, race: { type: 'boolean', default: false }, out: { type: 'string' } } });
   const out = values.out ?? `src/ai/learned/${track.id}${values.race ? '-race' : ''}.json`;
   setPriority(10);
   const cores = Number(values.cores ?? Math.max(1, availableParallelism() - 2));
-  const workers = Array.from({ length: cores }, () => new Worker(fileURLToPath(import.meta.url)));
+  const workers = Array.from({ length: cores }, () => new Worker(fileURLToPath(import.meta.url), { argv: process.argv.slice(2) }));
 
   /** Hand out one lap at a time, so a slow core never holds up the rest. */
   const drive = (jobs) => new Promise((resolve, reject) => {

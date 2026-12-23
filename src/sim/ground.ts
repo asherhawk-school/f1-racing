@@ -9,7 +9,13 @@ export const ROAD = 0;
 export const CURB = 1;
 export const GRASS = 2;
 export const GRAVEL = 3;
-export type SurfaceKind = 0 | 1 | 2 | 3;
+export const PIT = 4;
+export const PAVING = 5;
+export const SAND = 6;
+export type SurfaceKind = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+/** Ground a car slides about on. */
+export const isLoose = (kind: SurfaceKind) => kind === GRASS || kind === GRAVEL || kind === SAND;
 
 export interface GroundPoint {
   height: number;

@@ -1,6 +1,6 @@
 /** Answers "what is at this point?" for a built track. */
 import type { Config } from '../config';
-import { CURB, GRASS, GRAVEL, ROAD, type Ground, type GroundPoint } from '../sim/ground';
+import { CURB, GRASS, GRAVEL, PAVING, PIT, ROAD, SAND, type Ground, type GroundPoint } from '../sim/ground';
 import { clamp, wrapAngle } from '../sim/math';
 import { TILT_FADE, type Track } from './build';
 
@@ -34,6 +34,13 @@ export class TrackGround implements Ground {
       if (d < bestD) { bestD = d; best = i; }
     }
     return best;
+  }
+
+  /** Samples past the start of the pit area, or -1 when this sample is not beside it. */
+  inPits(i: number): number {
+    const { from, span } = this.track.pit;
+    const past = (i - from + this.track.count) % this.track.count;
+    return past <= span ? past : -1;
   }
 
   /** Position on the lap, starting the search from a nearby sample. */
@@ -87,9 +94,14 @@ export class TrackGround implements Ground {
     const s = side >= 0 ? 0 : 1;
     const off = Math.abs(side);
     const surface = c.surface;
+    const pitAt = s === t.pit.side && off > half ? this.inPits(i) : -1;
     out.ripple = 1;
     if (off <= half) {
       out.kind = ROAD;
+      out.grip = 1;
+      out.drag = 0;
+    } else if (pitAt >= 0) {
+      out.kind = PIT;
       out.grip = 1;
       out.drag = 0;
     } else if (off <= half + mix(t.curb[s])) {
@@ -101,6 +113,14 @@ export class TrackGround implements Ground {
       out.kind = GRAVEL;
       out.grip = surface.gravelGrip;
       out.drag = surface.gravelDrag;
+    } else if (t.theme === 'city') {
+      out.kind = PAVING;
+      out.grip = surface.pavingGrip;
+      out.drag = 0;
+    } else if (t.theme === 'desert') {
+      out.kind = SAND;
+      out.grip = surface.sandGrip;
+      out.drag = surface.sandDrag;
     } else {
       out.kind = GRASS;
       out.grip = surface.grassGrip;
@@ -115,5 +135,19 @@ export class TrackGround implements Ground {
     const size = Math.hypot(wx, wy);
     out.wallX = wx / size;
     out.wallY = wy / size;
+
+    // The wall between road and pits has two faces. Whichever is closer counts.
+    const { pit } = t;
+    if (s !== pit.side || off < half - 3) return;
+    const past = this.inPits(i);
+    if (past < pit.wallFrom || past > pit.wallTo) return;
+    const middle = (pit.wallNear + pit.wallFar) / 2;
+    const onRoad = off < middle;
+    const gap = onRoad ? pit.wallNear - off : off - pit.wallFar;
+    if (gap >= out.gap) return;
+    const away = onRoad ? -pit.sign : pit.sign; // which way is left, seen along the road
+    out.gap = gap;
+    out.wallX = -sin * away;
+    out.wallY = cos * away;
   }
 }

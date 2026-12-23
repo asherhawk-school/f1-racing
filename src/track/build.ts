@@ -1,6 +1,6 @@
 /** Turns a TrackSource into evenly spaced samples of the road, about one per meter. */
 import { DEG, clamp, wrapAngle } from '../sim/math';
-import type { Spot, TrackSource } from './source';
+import type { Spot, Theme, TrackSource } from './source';
 
 /** Side 0 is left of the driver, side 1 is right. */
 export type PerSide = [Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>];
@@ -14,9 +14,36 @@ export interface CornerInfo {
   radius: number;
 }
 
+/** Where the pit lane is. Distances along it are counted in samples from `from`, so the start line can be anywhere. */
+export interface PitInfo {
+  /** +1 when the pits are left of the road, -1 when right. */
+  sign: 1 | -1;
+  side: 0 | 1;
+  /** First sample of the paved area, and how many samples it is long. */
+  from: number;
+  span: number;
+  /** The wall between road and pit lane. */
+  wallFrom: number;
+  wallTo: number;
+  /** The speed limit applies between these. */
+  limitFrom: number;
+  limitTo: number;
+  /** Distances from the middle of the road: both faces of the wall, the driving lane and the boxes. */
+  wallNear: number;
+  wallFar: number;
+  lane: number;
+  box: number;
+  outer: number;
+  /** One place to stop for each car, first the ones nearest the way in. */
+  boxes: number[];
+}
+
 export interface Track {
   id: string;
   name: string;
+  about: string;
+  theme: Theme;
+  pit: PitInfo;
   seed: number;
   length: number;
   /** Number of samples. Sample 0 is the start line. */
@@ -43,6 +70,10 @@ export interface Track {
 }
 
 export const CURB_WIDTH = 1.4;
+/** Meters from the edge of the road to the outer wall of the pits. */
+const PIT_DEPTH = 12.4;
+const BOXES = 12;
+const BOX_GAP = 12;
 /** Banking fades out over this distance past the edge of the road. */
 export const TILT_FADE = 7;
 
@@ -217,6 +248,27 @@ export function buildTrack(source: TrackSource): Track {
     if (c.runoff) paint(extra[outside], from - 6, to + 30, c.runoff, Math.max);
     if (c.gravel) paint(gravel[outside], from, to + 24, 1);
   });
+  // --- The pit lane, beside one straight ---
+  const pitAfter = corners.findIndex((c) => c.name === source.pit.after);
+  if (pitAfter < 0) fail(`there is no corner called "${source.pit.after}" for the pits`);
+  const pitRoom = corners[pitAfter].toNext - corners[pitAfter].reach - corners[(pitAfter + 1) % n].reach;
+  const pitSpan = Math.round((source.pit.to - source.pit.from) / gap);
+  if (source.pit.from < 25 || source.pit.to > pitRoom - 60) fail(`the pits do not fit on the straight after ${source.pit.after}, which is ${pitRoom.toFixed(0)} m long`);
+  if (pitSpan * gap < 320) fail('the pits need at least 320 m');
+  const edge = source.width / 2;
+  const pit: PitInfo = {
+    sign: source.pit.side === 'left' ? 1 : -1,
+    side: source.pit.side === 'left' ? 0 : 1,
+    from: (info[pitAfter].to + Math.round(source.pit.from / gap)) % count,
+    span: pitSpan,
+    wallFrom: 55, wallTo: pitSpan - 55,
+    limitFrom: 75, limitTo: pitSpan - 75,
+    wallNear: edge + 1.2, wallFar: edge + 2, lane: edge + 4.6, box: edge + 9.3, outer: edge + PIT_DEPTH,
+    boxes: [],
+  };
+  pit.boxes = Array.from({ length: BOXES }, (_, k) => Math.round(pit.from + pitSpan / 2 + (k - (BOXES - 1) / 2) * BOX_GAP) % count);
+  paint(extra[pit.side], pit.from + 8, pit.from + pitSpan - 8, PIT_DEPTH);
+  paint(tilt, pit.from, pit.from + pitSpan, 0);
   tilt = blur(tilt, 13);
   half = blur(half, 14);
   const wall: PerSide = [make(), make()];
@@ -241,7 +293,7 @@ export function buildTrack(source: TrackSource): Track {
   }
 
   return {
-    id: source.id, name: source.name, seed: source.seed, length, count, gap,
+    id: source.id, name: source.name, about: source.about, theme: source.theme, pit, seed: source.seed, length, count, gap,
     x, y, z, heading, curve, slope, tilt, half, curb, wall, gravelFrom, gravelTo,
     corners: info,
     sectorEnds: source.sectors.map((s) => spot(s) * gap) as [number, number],

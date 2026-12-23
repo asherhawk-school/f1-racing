@@ -48,7 +48,9 @@ const tidy = (v: number) => Math.round(v * 10000) / 10000;
 export function beginner(track: Track, care = 0.7, racing = false): Skill {
   const n = markerCount(track);
   const all = (v: number) => new Array<number>(n).fill(tidy(v));
-  return { line: smoothestLine(track, racing ? 0.79 : 0.9).map(tidy), corner: all(care), brake: all(care * 0.9), drive: all(care * 0.6) };
+  const narrow = Math.min(...track.half);
+  const room = racing ? Math.min(0.79, (narrow - 1.13) / (narrow + 0.3)) : 0.9;
+  return { line: smoothestLine(track, room).map(tidy), corner: all(care), brake: all(care * 0.9), drive: all(care * 0.6) };
 }
 
 function apply(skill: Skill, changes: Change[]): Skill {
