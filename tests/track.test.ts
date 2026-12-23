@@ -130,8 +130,8 @@ describe('ground under the car', () => {
           return out;
         };
         const mid = read(p.x, p.y);
-        expect(Math.abs(mid.slopeX - (read(p.x + e, p.y).height - read(p.x - e, p.y).height) / (2 * e))).toBeLessThan(0.02);
-        expect(Math.abs(mid.slopeY - (read(p.x, p.y + e).height - read(p.x, p.y - e).height) / (2 * e))).toBeLessThan(0.02);
+        expect(Math.abs(mid.slopeX - (read(p.x + e, p.y).height - read(p.x - e, p.y).height) / (2 * e))).toBeLessThan(0.01);
+        expect(Math.abs(mid.slopeY - (read(p.x, p.y + e).height - read(p.x, p.y - e).height) / (2 * e))).toBeLessThan(0.01);
       }
     }
   });

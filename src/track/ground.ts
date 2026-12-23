@@ -55,7 +55,7 @@ export class TrackGround implements Ground {
       const jump = Math.floor(ahead);
       i = (((i + (k < 12 ? clamp(jump, -400, 400) : Math.sign(jump) || 1)) % n) + n) % n;
     }
-    const part = clamp(ahead, 0, 1);
+    const part = clamp(ahead, -0.1, 1.1); // slightly past a joint is fine, and keeps movement smooth
     const j = (i + 1) % n;
     const mx = t.x[i] + (t.x[j] - t.x[i]) * part;
     const my = t.y[i] + (t.y[j] - t.y[i]) * part;
