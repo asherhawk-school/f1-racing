@@ -9,7 +9,7 @@ import { World, canvas, pictureOf } from './world';
 
 /** The grandstand: samples past the line, length, depth, and distance behind the wall. */
 const STAND = { at: -32, long: 54, deep: 11, behind: 5 };
-const CHUNK = 110; // samples per piece, so parts behind the camera are skipped
+const CHUNK = 220; // samples per piece, so parts behind the camera are skipped
 
 /** Where tree shadows fall, drawn once as a picture seen from above. */
 class ShadeMap {
@@ -251,8 +251,28 @@ function treeGeometry(): THREE.BufferGeometry {
   return mergeGeometries(pieces);
 }
 
+/** Two cones and no trunk, for trees too far away to see the difference. */
+function farTreeGeometry(): THREE.BufferGeometry {
+  const cone = (y: number, tall: number, r: number, color: number) => {
+    const g = new THREE.ConeGeometry(r, tall, 5, 1, true).translate(0, y + tall / 2, 0).toNonIndexed();
+    g.deleteAttribute('uv');
+    const c = new THREE.Color(color);
+    g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position.count }, () => [c.r, c.g, c.b]).flat(), 3));
+    return g;
+  };
+  return mergeGeometries([cone(0.13, 0.55, 0.175, 0x26452a), cone(0.45, 0.55, 0.11, 0x305230)]);
+}
+
+/** Beyond this, trees are drawn simply, and small things on the ground are not drawn. */
+const TREE_DETAIL = 190;
+const GROUND_DETAIL = 750;
+/** The haze hides everything past here. */
+const SIGHT = 1500;
+
 export class TrackWorld extends World {
   private readonly shade: ShadeMap;
+  private readonly forest: { near: THREE.InstancedMesh; far: THREE.InstancedMesh; ball: THREE.Sphere }[] = [];
+  private readonly pieces: { mesh: THREE.Mesh; ball: THREE.Sphere; reach: number }[] = [];
 
   constructor(renderer: THREE.WebGLRenderer, private readonly track: Track, brakingFor: number[]) {
     super(renderer, {
@@ -286,9 +306,26 @@ export class TrackWorld extends World {
     return this.shade.at(x, y);
   }
 
-  private add(pieces: THREE.BufferGeometry[], material: THREE.Material, order = 0): void {
+  override follow(position: THREE.Vector3, camera: THREE.Camera): void {
+    super.follow(position, camera);
+    this.setDetail(camera.position);
+  }
+
+  /** Draw only what can be made out from here. */
+  setDetail(from: THREE.Vector3): void {
+    for (const { near, far, ball } of this.forest) {
+      const distance = ball.distanceToPoint(from);
+      near.visible = distance < TREE_DETAIL;
+      far.visible = !near.visible && distance < SIGHT;
+    }
+    for (const { mesh, ball, reach } of this.pieces) mesh.visible = ball.distanceToPoint(from) < reach;
+  }
+
+  private add(pieces: THREE.BufferGeometry[], material: THREE.Material, order = 0, reach = SIGHT): void {
     for (const g of pieces) {
+      g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, material);
+      this.pieces.push({ mesh, ball: g.boundingSphere!, reach });
       mesh.receiveShadow = true;
       mesh.renderOrder = order;
       this.scene.add(mesh);
@@ -379,7 +416,7 @@ export class TrackWorld extends World {
     this.add(strip(t, (i) => {
       const p = patches[i];
       return p && [{ side: p[1] * half[i], lift: 0.004 }, { side: p[0] * half[i], lift: 0.004 }];
-    }, { step: 1, uv: (a, side) => [a / 24, side / 24] }), patch, 1);
+    }, { step: 1, uv: (a, side) => [a / 24, side / 24] }), patch, 1, GROUND_DETAIL);
 
     // White edge lines.
     const line = shaded(new THREE.MeshLambertMaterial({ color: 0xf0efe9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), this.shade);
@@ -388,7 +425,7 @@ export class TrackWorld extends World {
         const a = { side: sign2 * (half[i] - 0.02), lift: 0.008 };
         const b = { side: sign2 * (half[i] - 0.2), lift: 0.008 };
         return sign2 > 0 ? [a, b] : [b, a];
-      }, { step: 2 }), line, 1);
+      }, { step: 2 }), line, 1, GROUND_DETAIL);
     }
 
     // Curbs, two meters of each color.
@@ -462,6 +499,7 @@ export class TrackWorld extends World {
 
   private buildTrees(trees: Tree[]): void {
     const geometry = treeGeometry();
+    const simple = farTreeGeometry();
     const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const cells = new Map<string, Tree[]>();
     for (const t of trees) {
@@ -480,7 +518,12 @@ export class TrackWorld extends World {
         mesh.setColorAt(i, new THREE.Color().setHSL(0.27 + 0.06 * t.tone, 0.1, 0.72 + 0.3 * ((t.tone * 7) % 1)));
       });
       mesh.computeBoundingSphere();
-      this.scene.add(mesh);
+      const far = new THREE.InstancedMesh(simple, material, list.length);
+      far.instanceMatrix = mesh.instanceMatrix;
+      far.instanceColor = mesh.instanceColor;
+      far.boundingSphere = mesh.boundingSphere!.clone();
+      this.forest.push({ near: mesh, far, ball: mesh.boundingSphere! });
+      this.scene.add(mesh, far);
     }
   }
 

@@ -102,7 +102,7 @@ export class World {
 
     this.far.add(sky, makeHills(look.hills));
     this.light.castShadow = true;
-    this.light.shadow.mapSize.set(2048, 2048);
+    this.light.shadow.mapSize.set(1024, 1024);
     const cam = this.light.shadow.camera;
     cam.left = cam.bottom = -9;
     cam.right = cam.top = 9;
