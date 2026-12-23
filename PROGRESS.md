@@ -10,7 +10,8 @@ The plan is in [f1-racing-plan.md](f1-racing-plan.md).
     npm run build    # finished version in dist/
     npm run practice # teach the AI Pinewood again, about 8 minutes on a busy 8-core Mac
     npm run practice -- --race   # the same for the driver used in races
-    npm run races    # 20 automatic races, about 4 minutes on a busy 8-core Mac
+    npm run practice -- --wet --track harbor   # in the rain, on another track
+    npm run races    # 20 automatic races. --track, --laps and --weather choose others
 
 ## Stage 1: one car on a test pad (done)
 
@@ -173,68 +174,114 @@ or into a wall, or a car that had to be put back on the road. A pass counts if i
 - R in a race puts you back at the edge of the road once there is a gap.
 - Race settings are saved in the browser. The game now runs on port 5191, because another project used the old one.
 
-## Stages 5 to 8: in progress, not finished
+## Stage 5: strategy (done)
 
-### Stage 5: strategy (playable, not signed off)
-- Built: tire temperature and wear, five compounds, pit lane and stops, AI strategy, radio, tire panel, race penalties, choice of track, weather and tires on the race screen.
-- Three tests fail, see below.
-- "Two strategies within 5 seconds" held in 3 test races, but tire wear was recalibrated after that. Run `npm run races -- --laps 12 --details` again.
-- Wear and heat were set from Pinewood and Harbor Street. Not measured again since, and Redstone's `rough` and `warm` are still 1, a guess.
+| Done when | State |
+|---|---|
+| Two different strategies finish within 5 seconds of each other in test races | Pass on all three tracks, see below |
 
-### Failing tests
-- `race.test.ts`, "nobody moves until the lights go out": one car on cold hard tires does 19 m/s after 4 s, where 25 is expected. Cause not found.
-- `race.test.ts`, "twelve cars race two laps": hit the 60 s time limit on a busy Mac (102 s), so its result is unknown.
-- `traffic.test.ts`, "the field gets past a slow player": one big crash where none is allowed.
+One 12-lap dry race with 12 cars on each track, level 3. S, M: soft and medium. The number is the lap of the stop.
 
-### Stage 6: weather (partly built)
-- Built: rain, water on the road that cars dry, forecasts, both wet tires, practice in the rain (`npm run practice -- --track harbor --wet`).
-- Not connected yet: `src/render/weather.ts` (rain, spray, wet road) is never updated by the game, so rain changes the grip but cannot be seen. The rain-trained drivers are saved as `src/ai/learned/*-wet.json`, but not used or tested in races yet: add them to `WET_RACES` in `src/ai/learned/index.ts`.
-- Not tested: whether a well timed stop wins a race.
+| Track | Winner | Other strategies close behind |
+|---|---|---|
+| Pinewood | S, lap 6, S | M, lap 7, S at +3.4 s and M, lap 7, M at +4.3 s |
+| Harbor Street | S, lap 6, M | M, lap 6, M at +2.8 s |
+| Redstone | S, lap 4, M | M, lap 3, M at +4.6 s |
 
-### Stage 7: full weekend (partly built)
-- Built: Harbor Street and Redstone, with a race driver each, and penalties.
-- Missing: hot-lap drivers for both, qualifying, championship, main menu.
+### Built
+- Tire temperature and wear per wheel, five kinds of tire, and a sharp drop once a tire is past its laps
+- Pit lanes with a speed limit, a box and crew per car, and stops of 2 to 4 seconds
+- AI teams that weigh every plan each lap, cover rivals who stop, and have their own taste in tires
+- Radio messages, and a tire panel with temperatures, wear and forecast. B calls a stop, X picks the tires
 
-### Stage 8: feel and polish (not started)
+## Stage 6: weather (done)
 
-### Not looked at in the browser yet
-- Redstone's desert, the pit lane buildings, and a pit stop by the player.
+| Done when | State |
+|---|---|
+| The right moment to change tires can win a race, a bad one can lose it | Pass, tested automatically |
 
-## Next
-Stage 5: strategy, with tires and pit stops. Not started.
+In the test race a shower comes on lap 2 of 5. The car that changes to wet tires as soon as the road is wet wins.
+The same car two laps later finishes last of four, 24 seconds slower. Never changing costs the same.
+
+### Built
+- Water on every piece of road, rain that fills it, and a line that dries where cars drive
+- Rain, spray, a wet road and darker sky. Intermediate and wet tires
+- Forecasts that are honest percentages: 70% means it stays dry 3 times in 10
+- AI drivers that practiced on a soaked road, used by the AI cars when it is wet
+
+### Choices worth knowing
+- In a short shower, staying out on dry tires can be as fast as two stops. That is meant to be a gamble.
+- Pit driving brakes for the grip there is. Without that, a shower on a 12-lap race made the whole field slide past
+  their boxes and block the pits for good. `tests/rainStops.test.ts` sends all 12 cars in at once on every track.
+
+## Stage 7: full weekend (done)
+
+| Done when | State |
+|---|---|
+| A full championship can be played from menu to trophy | Pass, played through in the browser with 3-lap races |
+
+### Built
+- Harbor Street and Redstone, each with a hot-lap driver, a race driver and a rain driver
+- Qualifying: out lap and two timed laps, or skip it and start last
+- Penalties: track limits after 3 warnings, false starts, causing a crash, speeding in the pits, no tire change
+- Championship over three weekends with points, standings, fastest laps and a podium. Saved between visits
+- Main menu with a live race behind it
+
+| Track | First clean lap | Best after 5,000 laps |
+|---|---|---|
+| Pinewood | 1:06.152 | 0:51.517 |
+| Harbor Street | 1:15.1 | 0:59.6 |
+| Redstone | 1:13.007 | 1:00.966 |
+
+## Stage 8: feel and polish (built, two items need a person)
+
+| Done when | State |
+|---|---|
+| A friend who has never played can finish a race with help on | **Needs a friend.** A simulated beginner who never brakes and reacts a quarter of a second late finishes 3 laps on all three tracks |
+| You can race with it all off | **Needs you.** The hot-lap AI drives with all help off, and gears by hand work |
+
+### Built
+- Four views: behind the car, cockpit, inside the helmet, above the engine. A working wheel display and mirrors
+- Engine sound that follows engine speed, gear changes, wind, rain, tires, crowd, and other cars passing by
+- Eight gears, automatic or by hand, and reverse: hold the brake when stopped
+- Replays (Y) with trackside, chase and onboard cameras, at any speed, from any car
+- Settings for picture, controls, sound and driving help. Keys can be changed, and steering wheels can be set up
+- Automatic quality that lowers the resolution when the game is not smooth
+
+### Choices worth knowing
+- **Steering help is new, not in the plan.** Braking help alone was not enough: the simulated beginner still slid off in
+  Pinewood's quick bends. With it on, left and right move the car across the road and the car follows the bends, so
+  holding the throttle is enough to get round. It is only on in "New driver", and adds no grip.
+- Automatic gears always give full power. Shifting by hand is never faster.
+- The 20 automatic races and the tests are the check that later changes did not break earlier stages.
 
 ## Known gaps
-- No gears yet. Power goes straight to the wheels, so "automatic gears" help waits for them.
-- No reverse. Press R to get back on the road.
-- No engine sound until stage 8, only tires, curbs, gravel and walls.
-- Steering wheels are not supported yet, only standard gamepads.
-- The gamepad was tested with a simulated one, not a real one.
-- The sounds have not been judged by ear.
-- A steady 60 fps has not been seen live. The test computer was busy and in low power mode each time, and the game's
-  window was covered. The frame costs in stage 4 were timed one frame at a time under those conditions.
-  Press G to see the live frame rate. Lowering "megapixels" in the developer menu helps a little.
-- The car in front usually wins: the race winner started first in 17 of the 20 automatic races, since nothing but speed
-  separates the cars yet. Tires and pit stops in stage 5 should change that.
-- With only 4 cars, some races have no passes after the start.
-- A test player who weaved across the road and braked very early took one hard hit in each of three runs of 70 seconds.
-- Races have no penalties, false starts or track limits yet. Those come in stage 7.
-- The hot-lap AI puts two wheels on the grass on some straights and corner exits. Track limits allow it, since the other two stay on the road.
-- The AI practiced alone. It handles traffic by planning, not by learning. Rain comes in stage 6.
-- With traction control low, the on-off keyboard driver slid off Pinewood when pushing. High is the easiest way to start.
+- **A steady 60 fps on screen has not been seen.** The browser window was hidden and the computer busy during every
+  check. Automatic quality should help. Press G to see the live frame rate.
+- **Real controllers and steering wheels have not been tried**, only simulated ones.
+- **Nobody has listened to the sounds.** They were rendered and measured: the engine note follows engine speed and nothing clips.
+- The car always stays on the ground. It gets light over crests but cannot jump.
+- With only 4 cars, some races have few passes.
+- A test player who weaved across the road and braked very early took hard hits now and then.
+- The hot-lap AI puts two wheels on the grass on some straights. Track limits allow it.
 - With traction control off, full throttle on a keyboard spins the car easily. That is the real behavior of 750 kW.
+- Cars pass through each other inside the pit lane, where the crews keep them apart.
 
 ## Where things are
 | Folder | What |
 |---|---|
 | `src/config.ts` | Every tuning number |
 | `src/sim/` | Physics, clock and test driver. No graphics, runs in Node |
-| `src/input/` | Keyboard and gamepad |
-| `src/track/`, `src/tracks/` | Track builder, land and trees, and Pinewood itself |
-| `src/session/` | What happens on the test pad and on a track |
-| `src/render/` | Test pad, track, car, camera, marks and smoke |
+| `src/input/` | Keyboard, gamepad and steering wheel |
+| `src/track/`, `src/tracks/` | Track builder, land and trees, and the three tracks |
+| `src/session/` | What happens on the test pad, in hot laps, qualifying and races |
+| `src/menu/`, `src/weekend/` | Main menu, championship pages and the podium |
+| `src/replay/` | Recording a drive and watching it again |
+| `src/settings.ts` | What the player chose, saved between visits |
+| `src/render/` | Test pad, tracks, cars, cameras, cockpit, weather, marks and smoke |
 | `src/ai/`, `scripts/practice.js` | The AI driver, how it learns, and the practice program |
 | `src/race/`, `scripts/races.js` | Race rules, drivers and teams, and the automatic races |
 | `src/learn/` | The "watch it learn" screen |
 | `src/records.ts` | Saving best laps |
-| `src/ui/`, `src/audio/` | Graphs, readouts, timing, map, developer menu, ground sounds |
+| `src/ui/`, `src/audio/` | Graphs, readouts, timing, map, settings, developer menu, and all sounds |
 | `tests/` | Automatic tests |

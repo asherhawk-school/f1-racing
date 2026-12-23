@@ -106,7 +106,7 @@ export class Radio {
         const behind = race.order[me.position];
         const gap = ahead ? race.gapTo(me, ahead) : null;
         const back = behind ? race.gapTo(behind, me) : null;
-        const who = ahead && gap !== null ? `${gap.toFixed(1)} to ${ahead.entrant.name.split(' ').at(-1)} ahead.` : behind && back !== null ? `${behind.entrant.name.split(' ').at(-1)} is ${back.toFixed(1)} behind.` : '';
+        const who = ahead && gap !== null && gap >= 0 ? `${gap.toFixed(1)} to ${ahead.entrant.name.split(' ').at(-1)} ahead.` : behind && back !== null ? `${behind.entrant.name.split(' ').at(-1)} is ${back.toFixed(1)} behind.` : '';
         this.say(`lap-${this.lap}`, `P${me.position}, ${lapsLeft} laps to go. ${who}`, 'info');
       }
     }

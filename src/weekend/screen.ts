@@ -119,7 +119,7 @@ setTimeout(() => {
   const at = season && !over ? nextRound(season)!.track : season?.rounds.at(-1)!.track;
   const backdrop = new Backdrop(view, trackById(at ?? null), 0, 1, (dt) => {
     if (!podium) return false;
-    podium.update(backdrop.camera, dt, window.innerWidth > 1100 ? -2.6 : 0);
+    podium.update(backdrop.camera, dt, window.innerWidth > 1100 ? 3.3 : 0);
     return true;
   });
   if (over) {

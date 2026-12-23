@@ -9,7 +9,7 @@ import type { TrackGround } from '../track/ground';
 
 const PIECES = 96;
 const STEP_M = 2.5;
-const HALF = 0.17;
+const HALF = 0.3;
 const GO = [0.25, 0.95, 0.35];
 const LIFT = [1, 0.8, 0.1];
 const STOP = [1, 0.16, 0.1];
@@ -61,7 +61,7 @@ export class RacingLine {
       const over = there / want;
       const tone = over > 1.06 || (plan.accel[i] < -12 && speed > want * 0.97) ? STOP : over > 0.99 || plan.accel[i] < -3 ? LIFT : GO;
       const matters = !onlyCorners || plan.accel[i] < -2 || Math.abs(t.curve[i]) > 1 / 240;
-      const fade = clamp(k / 4, 0, 1) * clamp((PIECES - k) / 24, 0, 1) * (matters ? 0.62 : 0);
+      const fade = clamp(k / 4, 0, 1) * clamp((PIECES - k) / 24, 0, 1) * (matters ? 0.8 : 0);
       this.col.setXYZW(k * 2, tone[0], tone[1], tone[2], fade);
       this.col.setXYZW(k * 2 + 1, tone[0], tone[1], tone[2], fade);
     }

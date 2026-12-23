@@ -76,7 +76,7 @@ export class Podium {
     this.root.add(this.paper);
   }
 
-  /** Circles slowly in front of the steps. */
+  /** Circles slowly in front of the steps. `side`: meters to look past them on the right, where a card may stand. */
   update(camera: THREE.PerspectiveCamera, dt: number, side: number): void {
     this.time += dt;
     const t = this.time;
@@ -92,7 +92,8 @@ export class Podium {
     });
     this.paper.instanceMatrix.needsUpdate = true;
     const swing = 0.32 * Math.sin(t * 0.16);
-    const eye = new THREE.Vector3(Math.sin(swing) * 9.5 + side, 2.5, Math.cos(swing) * 9.5);
+    const away = side ? 13 : 9.5;
+    const eye = new THREE.Vector3(Math.sin(swing) * away + side, 2.5, Math.cos(swing) * away);
     camera.position.copy(this.root.localToWorld(eye));
     camera.up.set(0, 1, 0);
     // Looking past the steps, so the card beside them does not cover anyone.

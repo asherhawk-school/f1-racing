@@ -207,7 +207,14 @@ export class RaceSession implements Session {
   restart(): void {
     if (this.phase === 'setup') return this.start();
     // In a championship the result stands.
-    if (this.season && this.phase === 'done') return this.toWeekend();
+    if (this.season && this.phase === 'done') {
+      if (this.leaving) return;
+      this.leaving = true;
+      if (!this.race!.over) this.game.hud.toast('One moment', 'The last cars are finishing', 30);
+      // Give the note time to appear first.
+      setTimeout(() => this.toWeekend(), 60);
+      return;
+    }
     this.endAutopilot();
     if (this.season) this.showGrid();
     else this.showSetup();
@@ -249,6 +256,8 @@ export class RaceSession implements Session {
   }
 
   /** Save the result once everyone it depends on is home, then go to the standings. */
+  private leaving = false;
+
   private toWeekend(): void {
     const { race, season } = this;
     if (!race || !season) return;

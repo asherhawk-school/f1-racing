@@ -365,6 +365,7 @@ function ride(which: RidingView | null, car: CarState, at: CarPlace, shake: numb
   cockpit.root.visible = seated;
   document.body.classList.toggle('in-helmet', which === 'helmet');
   document.body.classList.toggle('seated', seated);
+  document.body.classList.toggle('on-engine', which === 'onboard');
   if (which) riding.update(camera, which, car, at, shake, dt, shaky);
   camera.near = seated ? 0.12 : 0.2;
 }
