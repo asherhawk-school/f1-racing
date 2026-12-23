@@ -73,6 +73,15 @@ export interface CarState {
   heave: number; // smoothed push from dips (+) and crests (-), m/s2
   place: number; // where on the track the car is, used by Ground to find it again
   impact: number; // speed into a wall during the last step, m/s. 0 = no contact.
+  bump: number; // closing speed against another car during the last step, m/s. 0 = no contact.
+  air: Air;
+}
+
+/** The air this car is driving through. All 1 when nobody is ahead. */
+export interface Air {
+  drag: number; // share of normal drag
+  down: number; // share of normal downforce
+  front: number; // share of the normal front wing balance
 }
 
 /** The body as a rectangle, for hitting walls. */
@@ -96,7 +105,8 @@ export function createCar(c: Config, x = 0, y = 0, heading = 0, speed = 0, groun
     wheels: [newWheel(), newWheel(), newWheel(), newWheel()],
     tractionActive: false,
     brakeHelpActive: false,
-    z: here.height, slopeX: here.slopeX, slopeY: here.slopeY, heave: 0, place: here.place, impact: 0,
+    z: here.height, slopeX: here.slopeX, slopeY: here.slopeY, heave: 0, place: here.place, impact: 0, bump: 0,
+    air: { drag: 1, down: 1, front: 1 },
   };
   for (const w of car.wheels) w.spin = speed / c.tire.radius;
   updateLoads(car, c, speed);
@@ -136,13 +146,13 @@ export function steeringLimit(c: Config, speed: number): number {
 /** Steps 1 and 2 of the plan: where the weight is, plus downforce. */
 function updateLoads(car: CarState, c: Config, forwardSpeed: number): void {
   const v = Math.max(0, forwardSpeed); // wings do nothing useful going backward
-  const down = downforcePer(c) * v * v;
+  const down = downforcePer(c) * v * v * car.air.down;
   // Weight pressing square onto the road: a little less on a slope, more in a dip, less over a crest.
   const steep = 1 + car.slopeX * car.slopeX + car.slopeY * car.slopeY;
   const weight = (c.car.mass * Math.max(0, GRAVITY + car.heave)) / Math.sqrt(steep);
   const shiftLong = (c.car.mass * car.accelLong * c.car.cgHeight) / c.car.wheelbase;
   const total = weight + down;
-  const front = clamp(weight * c.car.frontWeight + down * c.aero.frontShare - shiftLong, 0, total);
+  const front = clamp(weight * c.car.frontWeight + down * c.aero.frontShare * car.air.front - shiftLong, 0, total);
   const rear = total - front;
   const shiftSide = (c.car.mass * car.accelSide * c.car.cgHeight) / c.car.trackWidth;
   // Accelerating left pushes weight onto the right wheels. A wheel can lift but never pull down.
@@ -307,7 +317,7 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config, g
     }
 
     // --- Air drag, straight back along the direction of travel ---
-    const drag = 0.5 * c.aero.airDensity * c.aero.dragArea * speed;
+    const drag = 0.5 * c.aero.airDensity * c.aero.dragArea * speed * car.air.drag;
     forceX -= drag * vForward;
     forceY -= drag * vSide;
 
@@ -325,6 +335,7 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config, g
     car.y += car.vy * dt;
     car.heading += car.yawRate * dt;
   }
+  car.bump = 0;
   hitWalls(car, c, ground);
 }
 

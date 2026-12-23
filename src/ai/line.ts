@@ -95,6 +95,12 @@ export interface Plan {
   speed: Float64Array;
   /** Speed change the plan asks for, m/s2. */
   accel: Float64Array;
+  /** Fastest speed that still makes the next corner. A tow can carry the car past `speed`, but never past this. */
+  cap: Float64Array;
+  /** Share of the grip to use at each sample while cornering, braking and accelerating. */
+  corner: Float64Array;
+  brake: Float64Array;
+  drive: Float64Array;
 }
 
 /** limit: how close to its own limit the driver goes. 1 is everything it has learned, less is easier. */
@@ -153,6 +159,7 @@ export function makePlan(track: Track, skill: Skill, c: Config, limit = 1): Plan
     const slow = spare(i, next, brake[i]) + drag * next * next + GRAVITY * track.slope[i];
     speed[i] = Math.min(speed[i], Math.sqrt(next * next + 2 * Math.max(0, slow) * length[i]));
   }
+  const cap = speed.slice();
   for (let k = 0; k <= 2 * n; k++) {
     const i = k % n;
     const j = (i + 1) % n;
@@ -163,5 +170,5 @@ export function makePlan(track: Track, skill: Skill, c: Config, limit = 1): Plan
   }
   const accel = new Float64Array(n);
   for (let i = 0; i < n; i++) accel[i] = (speed[(i + 1) % n] ** 2 - speed[i] ** 2) / (2 * length[i]);
-  return { side, heading, curve, speed, accel };
+  return { side, heading, curve, speed, accel, cap, corner, brake, drive };
 }

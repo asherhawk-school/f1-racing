@@ -3,6 +3,7 @@
  *
  *   npm run practice
  *   npm run practice -- --laps 5000 --seed 1 --cores 8
+ *   npm run practice -- --race     learn a line for racing, with every wheel on the road
  *
  * It runs at low priority, and leaves two cores free unless told otherwise.
  */
@@ -25,7 +26,8 @@ if (!isMainThread) {
   const config = defaultConfig();
   parentPort.on('message', ({ id, job }) => parentPort.postMessage({ id, result: attemptLap(ground, job.skill, config, job.options) }));
 } else {
-  const { values } = parseArgs({ options: { laps: { type: 'string', default: '5000' }, seed: { type: 'string', default: '1' }, cores: { type: 'string' }, out: { type: 'string', default: 'src/ai/learned/pinewood.json' } } });
+  const { values } = parseArgs({ options: { laps: { type: 'string', default: '5000' }, seed: { type: 'string', default: '1' }, cores: { type: 'string' }, race: { type: 'boolean', default: false }, out: { type: 'string' } } });
+  const out = values.out ?? `src/ai/learned/${track.id}${values.race ? '-race' : ''}.json`;
   setPriority(10);
   const cores = Number(values.cores ?? Math.max(1, availableParallelism() - 2));
   const workers = Array.from({ length: cores }, () => new Worker(fileURLToPath(import.meta.url)));
@@ -53,7 +55,7 @@ if (!isMainThread) {
   let said = 0;
   console.log(`Practicing ${track.name} on ${cores} cores`);
   const learned = await practice({
-    track, seed: Number(values.seed), laps: Number(values.laps), drive,
+    track, seed: Number(values.seed), laps: Number(values.laps), drive, racing: values.race,
     onRound: ({ laps, time, off, step }) => {
       if (laps < said) return;
       said = laps + 250;
@@ -63,7 +65,9 @@ if (!isMainThread) {
   });
   await Promise.all(workers.map((w) => w.terminate()));
   mkdirSync('src/ai/learned', { recursive: true });
-  writeFileSync(values.out, `${JSON.stringify(learned)}\n`);
+  // Races only need the finished driver. The learning screen needs all of them.
+  if (values.race) learned.snapshots = learned.snapshots.slice(-1);
+  writeFileSync(out, `${JSON.stringify(learned)}\n`);
   const [first, last] = [learned.history[0][1], learned.history.at(-1)[1]];
-  console.log(`First clean lap ${first.toFixed(3)} s, best ${last.toFixed(3)} s, ${((1 - last / first) * 100).toFixed(1)}% faster. Saved to ${values.out}`);
+  console.log(`First clean lap ${first.toFixed(3)} s, best ${last.toFixed(3)} s, ${((1 - last / first) * 100).toFixed(1)}% faster. Saved to ${out}`);
 }

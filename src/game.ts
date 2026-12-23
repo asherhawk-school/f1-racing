@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AI_HELP, RACE_HELP } from './ai/driver';
 import { GroundSounds } from './audio/groundSounds';
 import { STEP } from './config';
 import { GamepadInput, type PadButton } from './input/gamepad';
@@ -9,6 +10,7 @@ import { fitRenderer, makeRenderer } from './render/renderer';
 import { SkidMarks, Smoke, slideLevel } from './render/tireMarks';
 import { PadSession } from './session/padSession';
 import type { Game, Session } from './session/session';
+import { RaceSession } from './session/raceSession';
 import { TrackSession } from './session/trackSession';
 import { FL, FR, RL, RR, WHEELS, type Help, type TractionLevel } from './sim/car';
 import { FixedClock } from './sim/clock';
@@ -39,6 +41,7 @@ function loadHelp(): Partial<Help> {
 }
 
 const onPad = location.hash === '#pad';
+const racing = location.hash === '#race';
 const config = loadConfig();
 const ground = onPad ? null : new TrackGround(buildTrack(pinewood));
 const sim = new Simulation(config, { x: 0, y: 0, heading: 0 }, loadHelp(), ground ?? FLAT);
@@ -57,7 +60,9 @@ const smoke = new Smoke();
 const sounds = new GroundSounds();
 const hud = new Hud(ui, onPad
   ? [['R', 'Back to start'], ['L', 'Go to Pinewood']]
-  : [['R', 'Back on the road'], ['Enter', 'New lap'], ['V', 'Watch the AI learn'], ['L', 'Go to the test pad']]);
+  : racing
+    ? [['R', 'Back on the road'], ['Enter', 'New race'], ['N', 'Back to hot laps']]
+    : [['R', 'Back on the road'], ['Enter', 'New lap'], ['N', 'Race the AI'], ['V', 'Watch the AI learn'], ['L', 'Go to the test pad']]);
 const graphs = new LiveGraphs(ui);
 
 let playerHelp: Help | null = null;
@@ -73,7 +78,7 @@ const game: Game = {
   testing(on) {
     if (on) {
       playerHelp ??= { ...sim.help };
-      Object.assign(sim.help, { traction: 0, brakes: false, slide: false });
+      Object.assign(sim.help, racing ? RACE_HELP : AI_HELP);
     } else if (playerHelp) {
       Object.assign(sim.help, playerHelp);
       playerHelp = null;
@@ -87,14 +92,15 @@ const placeOf = (): CarPlace => {
 };
 let previous = placeOf();
 
-const session: Session = ground ? new TrackSession(game, ground, renderer, ui) : new PadSession(game, renderer, ui);
+const session: Session = !ground ? new PadSession(game, renderer, ui)
+  : racing ? new RaceSession(game, ground, renderer, ui) : new TrackSession(game, ground, renderer, ui);
 const { world } = session;
 world.scene.add(model.root, marks.mesh, smoke.points);
 
 function showGraphs(on: boolean): void {
   graphs.root.hidden = !on;
   // The graphs and the map share a corner.
-  if (session instanceof TrackSession) session.map.root.hidden = on;
+  if (session instanceof TrackSession || session instanceof RaceSession) session.map.root.hidden = on;
 }
 showGraphs(onPad);
 
@@ -122,7 +128,9 @@ function changeHelp(change: () => void): void {
   localStorage.setItem(HELP_KEY, JSON.stringify(sim.help));
 }
 
-const commands: Record<PadButton | 'graphs' | 'menu' | 'sound' | 'keys' | 'place' | 'learn', () => void> = {
+const goTo = (place: string) => { location.hash = place; location.reload(); };
+
+const commands: Record<PadButton | 'graphs' | 'menu' | 'sound' | 'keys' | 'place' | 'learn' | 'race', () => void> = {
   reset: () => { if (!paused) session.reset(); },
   restart: () => { setPaused(false); session.restart(); },
   pause: () => setPaused(!paused),
@@ -133,12 +141,13 @@ const commands: Record<PadButton | 'graphs' | 'menu' | 'sound' | 'keys' | 'place
   menu: () => menu.toggle(),
   sound: () => { sounds.muted = !sounds.muted; hud.toast(sounds.muted ? 'Sound off' : 'Sound on', '', 1); },
   keys: () => hud.toggleKeys(),
-  learn: () => { if (!onPad) { location.hash = 'learn'; location.reload(); } },
-  place: () => { location.hash = onPad ? '' : 'pad'; location.reload(); },
+  learn: () => { if (!onPad && !racing) goTo('learn'); },
+  race: () => { if (!onPad) goTo(racing ? '' : 'race'); },
+  place: () => { if (!racing) goTo(onPad ? '' : 'pad'); },
 };
 const KEY_COMMANDS: Record<string, keyof typeof commands> = {
   KeyR: 'reset', Enter: 'restart', KeyP: 'pause', Escape: 'pause', Digit1: 'traction', Digit2: 'brakes', Digit3: 'slide',
-  KeyG: 'graphs', KeyT: 'menu', KeyM: 'sound', KeyH: 'keys', KeyL: 'place', KeyV: 'learn',
+  KeyG: 'graphs', KeyT: 'menu', KeyM: 'sound', KeyH: 'keys', KeyL: 'place', KeyV: 'learn', KeyN: 'race',
 };
 
 const typing = (e: Event) => e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox';
@@ -175,8 +184,9 @@ function step(stepTime: number): void {
   if (override) sim.stepWith(override);
   else sim.stepRaw(raw);
 
-  hardestHit = Math.max(hardestHit, sim.car.impact);
+  const wall = sim.car.impact;
   session.stepped();
+  hardestHit = Math.max(hardestHit, wall, sim.car.bump);
   graphs.record(sim.car);
   marks.update(sim.car, config);
 }

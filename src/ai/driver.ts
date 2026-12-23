@@ -11,9 +11,19 @@ import type { TrackGround } from '../track/ground';
 import { makePlan, type Plan, type Skill } from './line';
 
 export const AI_HELP: Help = { traction: 0, brakes: false, slide: false };
+/** In traffic it may use slide help, which the player has on from the start. */
+export const RACE_HELP: Help = { traction: 0, brakes: false, slide: true };
 
 /** How close to its limit the driver goes. The physics is the same at every level. */
 export const LEVELS = [0.72, 0.8, 0.87, 0.94, 1] as const;
+
+/** The pedals that push the car this hard, N. Low gears limit the push at low speed, power limits it at high speed. */
+export function pedals(force: number, speed: number, c: Config): { throttle: number; brake: number } {
+  const most = Math.min(c.car.maxDriveForce, c.car.power / Math.max(speed, 1));
+  // Lifting off already slows the car a little, so the brake only does the rest.
+  if (force >= -c.car.coastForce) return { throttle: clamp((force + c.car.coastForce) / (most + c.car.coastForce), 0, 1), brake: 0 };
+  return { throttle: 0, brake: clamp((-force - c.car.coastForce) / c.brakes.maxForce, 0, 1) };
+}
 
 export class AiDriver {
   readonly plan: Plan;
@@ -49,7 +59,6 @@ export class AiDriver {
     const drag = 0.5 * c.aero.airDensity * c.aero.dragArea * speed * speed;
     const accel = plan.accel[soon] + 5 * (plan.speed[soon] - speed);
     const force = c.car.mass * (accel + GRAVITY * t.slope[index]) + drag;
-    if (force >= -c.car.coastForce) return { steer, throttle: clamp((force * Math.max(speed, 8)) / c.car.power, 0, 1), brake: 0 };
-    return { steer, throttle: 0, brake: clamp((-force - c.car.coastForce) / c.brakes.maxForce, 0, 1) };
+    return { steer, ...pedals(force, speed, c) };
   }
 }

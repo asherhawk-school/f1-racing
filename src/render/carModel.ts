@@ -5,20 +5,20 @@ import type { Config } from '../config';
 import { FL, FR, RL, WHEELS, type CarState } from '../sim/car';
 import { CURB, GRASS, GRAVEL } from '../sim/ground';
 
-const VIOLET = new THREE.Color(0x43209c);
-const LIME = new THREE.Color(0xd4ff3a);
+export const VIOLET = new THREE.Color(0x43209c);
+export const LIME = new THREE.Color(0xd4ff3a);
 const CARBON = new THREE.Color(0x15161a);
 
 type Section = [x: number, centerY: number, halfWidth: number, halfHeight: number, squareness: number];
 
 /** Skin a smooth body over a list of cross-sections. */
-function loft(sections: Section[], paint: (x: number, up: number, side: number) => THREE.Color, z = 0): THREE.BufferGeometry {
-  const around = 64;
+function loft(sections: Section[], paint: (x: number, up: number, side: number) => THREE.Color, z = 0, detail = 1): THREE.BufferGeometry {
+  const around = Math.round(16 * detail) * 4;
   const rows: Section[] = [];
   const curve = sections.map((s) => s);
   for (let i = 0; i < curve.length - 1; i++) {
     const p = [curve[Math.max(0, i - 1)], curve[i], curve[i + 1], curve[Math.min(curve.length - 1, i + 2)]];
-    const cuts = 12;
+    const cuts = Math.max(2, Math.round(12 * detail));
     for (let k = 0; k < cuts + (i === curve.length - 2 ? 1 : 0); k++) {
       const t = k / cuts;
       rows.push([0, 1, 2, 3, 4].map((j) => {
@@ -96,7 +96,8 @@ function rod(a: THREE.Vector3, b: THREE.Vector3, r: number, material: THREE.Mate
   return mesh;
 }
 
-function makeWheel(radius: number, width: number): THREE.Group {
+export function makeWheel(radius: number, width: number, detail = 1): THREE.Group {
+  const round = (n: number) => Math.max(8, Math.round(n * detail));
   const group = new THREE.Group();
   const w = width / 2;
   const outline = [
@@ -104,9 +105,9 @@ function makeWheel(radius: number, width: number): THREE.Group {
     [radius, w * 0.74], [radius * 0.94, w * 0.94], [radius * 0.8, w], [radius * 0.68, w * 0.94],
   ].map(([r, y]) => new THREE.Vector2(r, y));
   const rubber = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.82, side: THREE.DoubleSide, envMapIntensity: 0.5 });
-  const tire = new THREE.Mesh(new THREE.LatheGeometry(outline, 56).rotateX(Math.PI / 2), rubber);
+  const tire = new THREE.Mesh(new THREE.LatheGeometry(outline, round(56)).rotateX(Math.PI / 2), rubber);
   const metal = new THREE.MeshStandardMaterial({ color: 0x2a2c31, roughness: 0.35, metalness: 0.8 });
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.69, radius * 0.69, width * 0.7, 40, 1, true).rotateX(Math.PI / 2), metal);
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.69, radius * 0.69, width * 0.7, round(40), 1, true).rotateX(Math.PI / 2), metal);
   metal.side = THREE.DoubleSide;
   group.add(tire, rim);
   const spokeMaterial = new THREE.MeshStandardMaterial({ color: 0x5b5f68, roughness: 0.3, metalness: 0.85 });
@@ -119,11 +120,11 @@ function makeWheel(radius: number, width: number): THREE.Group {
       spoke.rotation.z = a;
       group.add(spoke);
     }
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 16).rotateX(Math.PI / 2), spokeMaterial);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.05, round(16)).rotateX(Math.PI / 2), spokeMaterial);
     hub.position.z = side * w * 0.72;
     // The sidewall band is broken in two places, so you can see the wheel turning.
     for (const from of [0.15, Math.PI + 0.15]) {
-      const band = new THREE.Mesh(new THREE.RingGeometry(radius * 0.8, radius * 0.88, 40, 1, from, Math.PI - 0.5), stripe);
+      const band = new THREE.Mesh(new THREE.RingGeometry(radius * 0.8, radius * 0.88, round(40), 1, from, Math.PI - 0.5), stripe);
       band.position.z = side * (w + 0.002);
       group.add(band);
     }
@@ -186,6 +187,17 @@ const up = new THREE.Vector3();
 const right = new THREE.Vector3();
 const basis = new THREE.Matrix4();
 
+/** Where a car's own axes end up in the scene, standing square on the slope. */
+export function standOn(at: CarPlace, out: THREE.Matrix4): THREE.Matrix4 {
+  up.set(-at.slopeX, 1, at.slopeY).normalize();
+  const cos = Math.cos(at.heading);
+  const sin = Math.sin(at.heading);
+  forward.set(cos, at.slopeX * cos + at.slopeY * sin, -sin).normalize();
+  right.crossVectors(forward, up).normalize();
+  up.crossVectors(right, forward);
+  return out.makeBasis(forward, up, right).setPosition(at.x, at.z, -at.y);
+}
+
 /** See-through, brighter at the edges, so the ghost never hides the road. */
 function ghostMaterials(): { depth: THREE.Material; glow: THREE.ShaderMaterial } {
   const depth = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true });
@@ -203,7 +215,7 @@ function ghostMaterials(): { depth: THREE.Material; glow: THREE.ShaderMaterial }
 
 export class CarModel {
   readonly root = new THREE.Group();
-  private readonly body = new THREE.Group();
+  readonly body = new THREE.Group();
   private readonly wheels: { steer: THREE.Group; spin: THREE.Group }[] = [];
   private readonly rainLight: THREE.MeshStandardMaterial;
   private readonly spinAngle = [0, 0, 0, 0];
@@ -211,7 +223,8 @@ export class CarModel {
   private glow: THREE.ShaderMaterial | null = null;
   private time = 0;
 
-  constructor(c: Config, ghost = false) {
+  /** `detail` thins out the curves, for cars seen from further away. `number` null leaves the numbers off. */
+  constructor(c: Config, ghost = false, detail = 1, number: string | null = '27') {
     const front = c.car.wheelbase * (1 - c.car.frontWeight);
     const rear = front - c.car.wheelbase;
     const R = c.tire.radius;
@@ -243,7 +256,7 @@ export class CarModel {
       [-0.7, 0.4, 0.34, 0.25, 3],
       [rear + 0.15, 0.36, 0.2, 0.2, 2.6],
       [rear - 0.45, 0.34, 0.08, 0.1, 2.4],
-    ], (x, up, side) => (up < -0.55 ? CARBON : x > front + 0.42 ? LIME : Math.abs(side) > 0.9 && x > 0.2 && Math.abs(up) < 0.25 ? LIME : VIOLET)), shell);
+    ], (x, up, side) => (up < -0.55 ? CARBON : x > front + 0.42 ? LIME : Math.abs(side) > 0.9 && x > 0.2 && Math.abs(up) < 0.25 ? LIME : VIOLET), 0, detail), shell);
 
     // Airbox and spine behind the driver's head.
     add(loft([
@@ -252,7 +265,7 @@ export class CarModel {
       [-0.9, 0.66, 0.11, 0.2, 2.2],
       [rear + 0.1, 0.52, 0.05, 0.16, 2],
       [rear - 0.35, 0.42, 0.02, 0.08, 2],
-    ], (x) => (x > -0.2 ? CARBON : x < -0.75 && x > -0.95 ? LIME : VIOLET)), shell);
+    ], (x) => (x > -0.2 ? CARBON : x < -0.75 && x > -0.95 ? LIME : VIOLET), 0, detail), shell);
 
     // Sidepods.
     for (const s of [-1, 1]) {
@@ -262,7 +275,7 @@ export class CarModel {
         [-0.2, 0.34, 0.29, 0.21, 3.4],
         [-0.9, 0.28, 0.22, 0.15, 3],
         [rear + 0.25, 0.2, 0.09, 0.07, 2.6],
-      ], (x, up, side) => (x > 0.59 ? CARBON : up < -0.5 ? CARBON : up > 0.2 && side * s > 0.72 ? LIME : VIOLET), s * 0.5), shell);
+      ], (x, up, side) => (x > 0.59 ? CARBON : up < -0.5 ? CARBON : up > 0.2 && side * s > 0.72 ? LIME : VIOLET), s * 0.5, detail), shell);
     }
 
     // Floor.
@@ -331,12 +344,14 @@ export class CarModel {
     }
 
     // Number 27 on the nose and engine cover.
-    const onNose = decal('27', 0.26, '#16102c');
-    onNose.position.set(front + 0.62, 0.352, 0);
-    onNose.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
-    this.body.add(onNose);
-    for (const s of [-1, 1]) {
-      const d = decal('27', 0.24, '#f4f4ff');
+    if (number) {
+      const onNose = decal(number, 0.26, '#16102c');
+      onNose.position.set(front + 0.62, 0.352, 0);
+      onNose.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
+      this.body.add(onNose);
+    }
+    for (const s of number ? [-1, 1] : []) {
+      const d = decal(number!, 0.24, '#f4f4ff');
       d.position.set(-0.62, 0.78, s * 0.132);
       d.rotation.y = s > 0 ? 0 : Math.PI;
       this.body.add(d);
@@ -347,7 +362,7 @@ export class CarModel {
 
     for (const i of WHEELS) {
       const steer = new THREE.Group();
-      const spin = makeWheel(R, i < RL ? 0.32 : 0.4);
+      const spin = makeWheel(R, i < RL ? 0.32 : 0.4, detail);
       steer.add(spin);
       steer.position.set(i < RL ? front : rear, R, (i === FL || i === RL ? -1 : 1) * half);
       this.wheels.push({ steer, spin });
@@ -391,15 +406,9 @@ export class CarModel {
   }
 
   private place(at: CarPlace): void {
-    this.root.position.set(at.x, at.z, -at.y);
-    // Stand square on the slope.
-    up.set(-at.slopeX, 1, at.slopeY).normalize();
-    const cos = Math.cos(at.heading);
-    const sin = Math.sin(at.heading);
-    forward.set(cos, at.slopeX * cos + at.slopeY * sin, -sin).normalize();
-    right.crossVectors(forward, up).normalize();
-    up.crossVectors(right, forward);
-    this.root.quaternion.setFromRotationMatrix(basis.makeBasis(forward, up, right));
+    standOn(at, basis);
+    this.root.position.setFromMatrixPosition(basis);
+    this.root.quaternion.setFromRotationMatrix(basis);
   }
 
   /** Move the ghost. `strength` fades it, 0 to 1. */

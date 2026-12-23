@@ -1,6 +1,6 @@
 /** One practice lap, driven by the real physics. */
 import type { Config } from '../config';
-import { ROAD } from '../sim/ground';
+import { CURB, ROAD } from '../sim/ground';
 import { LapTimer } from '../sim/lapTimer';
 import { Simulation } from '../sim/simulation';
 import type { TrackGround } from '../track/ground';
@@ -24,6 +24,8 @@ export interface AttemptOptions {
   /** Small disturbances, to check that a lap is repeatable and not a fluke. 0 to turn off. */
   shake?: number;
   limit?: number;
+  /** Do not count the lap if any wheel touches grass or gravel. Track limits only need one wheel on the road. */
+  onRoad?: boolean;
 }
 
 /** Meters between checkpoints. */
@@ -39,7 +41,7 @@ export const runUp = (ground: TrackGround) => {
 };
 
 export function attemptLap(ground: TrackGround, skill: Skill, c: Config, options: AttemptOptions = {}): Attempt {
-  const { beat, behind = 0.3, shake = 0, limit = 1 } = options;
+  const { beat, behind = 0.3, shake = 0, limit = 1, onRoad = false } = options;
   const { track } = ground;
   const driver = new AiDriver(ground, skill, c, limit);
   const from = runUp(ground);
@@ -59,7 +61,7 @@ export function attemptLap(ground: TrackGround, skill: Skill, c: Config, options
     const { car } = sim;
     const { along } = ground.locate(car.x, car.y, car.place);
     if (car.impact > 0) return result('wall', along);
-    if (car.wheels.every((w) => w.surface !== ROAD)) return result('track limits', along);
+    if (car.wheels.every((w) => w.surface !== ROAD) || (onRoad && car.wheels.some((w) => w.surface > CURB))) return result('track limits', along);
     for (const e of timer.update(along, false)) {
       if (e.type === 'lap') return result('clean', 0, e.time);
     }

@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "races": "vite build --ssr scripts/races.js --outDir node_modules/.races --logLevel warn && node node_modules/.races/races.js",
     "practice": "vite build --ssr scripts/practice.js --outDir node_modules/.practice --logLevel warn && node node_modules/.practice/practice.js"
   },
   "dependencies": {

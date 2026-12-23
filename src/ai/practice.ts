@@ -44,11 +44,11 @@ const FIRST_STEP: Record<Kind, number> = { line: 0.2, corner: 0.05, brake: 0.07,
 const SMALLEST: Record<Kind, number> = { line: 0.012, corner: 0.003, brake: 0.004, drive: 0.004 };
 const tidy = (v: number) => Math.round(v * 10000) / 10000;
 
-/** A careful beginner: the smoothest line, using this share of the grip. */
-export function beginner(track: Track, care = 0.7): Skill {
+/** A careful beginner: the smoothest line, using this share of the grip. For racing it also stays off the edges. */
+export function beginner(track: Track, care = 0.7, racing = false): Skill {
   const n = markerCount(track);
   const all = (v: number) => new Array<number>(n).fill(tidy(v));
-  return { line: smoothestLine(track).map(tidy), corner: all(care), brake: all(care * 0.9), drive: all(care * 0.6) };
+  return { line: smoothestLine(track, racing ? 0.79 : 0.9).map(tidy), corner: all(care), brake: all(care * 0.9), drive: all(care * 0.6) };
 }
 
 function apply(skill: Skill, changes: Change[]): Skill {
@@ -77,16 +77,19 @@ export interface PracticeOptions {
   round?: number;
   /** Laps between saved snapshots. */
   every?: number;
+  /** Learn a line for racing: a lap only counts if no wheel ever touches grass or gravel. */
+  racing?: boolean;
   onRound?: (state: { laps: number; time: number; kept: number; off: number; step: Record<Kind, number> }) => void;
 }
 
-export async function practice({ track, seed, laps: budget, drive, round = 48, every = 250, onRound }: PracticeOptions): Promise<Learned> {
+export async function practice({ track, seed, laps: budget, drive: send, round = 48, every = 250, racing = false, onRound }: PracticeOptions): Promise<Learned> {
+  const drive: DriveAll = (jobs) => send(racing ? jobs.map(({ skill, options }) => ({ skill, options: { ...options, onRoad: true } })) : jobs);
   const random = randomFrom(seed);
   const normal = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
   const n = markerCount(track);
   const step = { ...FIRST_STEP };
 
-  let best = beginner(track);
+  let best = beginner(track, 0.7, racing);
   const [first] = await drive([{ skill: best, options: {} }]);
   if (first.time === null) throw new Error(`The beginner cannot finish a lap: ${first.why} at ${first.at.toFixed(0)} m`);
   let time = first.time;

@@ -31,6 +31,16 @@ const table = {
     dragArea: [1.4, 0.5, 3, 0.05, 'Cd x A, m2'],
     frontShare: [0.43, 0.3, 0.6, 0.005, 'Share of downforce on the front axle'],
   },
+  traffic: {
+    wakeLength: [36, 5, 100, 1, 'Distance behind a car where its slipstream has faded to about a third, m'],
+    wakeWidth: [1.3, 0.5, 4, 0.1, 'Half width of the slipstream right behind the car, m'],
+    wakeSpread: [0.03, 0, 0.15, 0.005, 'How much wider the slipstream gets per meter behind'],
+    dragCut: [0.5, 0, 0.8, 0.01, 'Slipstream: share of drag lost right behind another car'],
+    downforceCut: [0.2, 0, 0.8, 0.01, 'Dirty air: share of downforce lost right behind another car'],
+    frontCut: [0.05, 0, 0.3, 0.01, 'Dirty air: how much more the front wing suffers, which makes the car run wide'],
+    contactBounce: [0.15, 0, 0.8, 0.05, 'How much cars bounce off each other'],
+    contactRub: [0.12, 0, 1, 0.02, 'Friction between touching cars'],
+  },
   tire: {
     grip: [1.7, 0.5, 2.5, 0.05, 'Peak grip: force divided by weight on the tire'],
     peakAngleFront: [7.5, 3, 15, 0.25, 'Slip angle where front grip peaks, degrees'],

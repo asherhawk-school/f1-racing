@@ -10,7 +10,7 @@ export function lapText(seconds: number): string {
 
 export const gapText = (seconds: number, places = 3) => `${seconds < 0 ? '−' : '+'}${Math.abs(seconds).toFixed(places)}`;
 
-const make = (className: string, parent: HTMLElement, tag = 'div') => {
+export const make = (className: string, parent: HTMLElement, tag = 'div') => {
   const el = document.createElement(tag);
   el.className = className;
   parent.append(el);
@@ -119,17 +119,20 @@ export class TrackMap {
   }
 
   draw(car: { x: number; y: number }, ghost: { x: number; y: number } | null): void {
+    this.drawDots([...(ghost ? [{ x: ghost.x, y: ghost.y, color: '#8fd6ff', size: 4 }] : []), { x: car.x, y: car.y, color: '#a06bff', size: 5.5 }]);
+  }
+
+  /** The last dot is drawn on top. */
+  drawDots(dots: { x: number; y: number; color: string; size: number }[]): void {
     const g = this.root.getContext('2d')!;
     const [w, h] = TrackMap.SIZE;
     g.setTransform(2, 0, 0, 2, 0, 0);
     g.clearRect(0, 0, w, h);
     g.drawImage(this.line, 0, 0, w, h);
-    const dot = (p: { x: number; y: number }, color: string, r: number) => {
-      g.beginPath(); g.arc(...this.point(p.x, p.y), r, 0, 7);
+    for (const { x, y, color, size } of dots) {
+      g.beginPath(); g.arc(...this.point(x, y), size, 0, 7);
       g.fillStyle = color; g.fill();
       g.lineWidth = 1.5; g.strokeStyle = '#191919'; g.stroke();
-    };
-    if (ghost) dot(ghost, '#8fd6ff', 4);
-    dot(car, '#a06bff', 5.5);
+    }
   }
 }

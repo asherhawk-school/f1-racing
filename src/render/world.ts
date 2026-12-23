@@ -86,6 +86,8 @@ function makeHills(layers: HillLayer[]): THREE.Group {
 
 export class World {
   readonly scene = new THREE.Scene();
+  /** Where the camera was in the last frame. */
+  readonly eye = new THREE.Vector3();
   private readonly far = new THREE.Group();
   private readonly light = new THREE.DirectionalLight(0xffdfb8, 3.4);
   protected readonly look: WorldLook;
@@ -120,6 +122,7 @@ export class World {
 
   /** Keep the endless parts and the car's shadow centered on the car. */
   follow(position: THREE.Vector3, camera: THREE.Camera): void {
+    this.eye.copy(camera.position);
     this.far.position.set(camera.position.x, camera.position.y * 0.9, camera.position.z);
     this.light.target.position.copy(position);
     this.light.position.copy(position).addScaledVector(this.look.sun, 30);
