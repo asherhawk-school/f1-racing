@@ -4,9 +4,14 @@ import { makePlan, type Skill } from '../ai/line';
 import { LEVELS } from '../ai/driver';
 import { raceSkillFor, wetSkillFor } from '../ai/learned';
 import { STEP } from '../config';
+import { entrantByCode, resultOf, saveSeason, type Season } from '../race/championship';
+import type { RivalView } from '../render/rivals';
+import type { Taped } from '../replay/tape';
+import { settings } from '../settings';
+import type { PauseChoice } from '../ui/pauseMenu';
 import { Records, tuningName } from '../records';
 import type { CarPlace } from '../render/carModel';
-import { Rivals } from '../render/rivals';
+import { Stage, type Sky } from '../render/stage';
 import { TrackWorld } from '../render/track';
 import { FIELD, PLAYER } from '../race/entrants';
 import { Race, planLap, type Racer } from '../race/race';
@@ -19,15 +24,15 @@ import type { RawInput } from '../sim/controls';
 import { lerp, wrapAngle } from '../sim/math';
 import { COMPOUNDS, DRY_COMPOUNDS, TIRE_NAMES, type Compound } from '../sim/tires';
 import type { TrackGround } from '../track/ground';
-import { RACE_LAPS, RacePanel, SetupCard, placeText, type RaceChoices } from '../ui/race';
+import { RACE_LAPS, RacePanel, SetupCard, gridCard, placeText, type RaceChoices } from '../ui/race';
 import { RadioPanel, TirePanel } from '../ui/raceInfo';
 import { TrackMap, lapText } from '../ui/timing';
-import type { Game, Session } from './session';
+import type { Cast, Game, Session } from './session';
 
 const CHOICES_KEY = 'f1-racing.race.v2';
 
 /** Slower levels than the hot-lap ones, for a first race. */
-const RACE_LEVELS: { name: string; limit: number }[] = [
+export const RACE_LEVELS: { name: string; limit: number }[] = [
   { name: 'Rookie', limit: 0.5 }, { name: 'Easy', limit: 0.6 }, ...LEVELS.map((limit, k) => ({ name: `Level ${k + 1}`, limit })),
 ];
 
@@ -46,9 +51,12 @@ export class RaceSession implements Session {
   private readonly radioPanel: RadioPanel;
   private radio: Radio | null = null;
   private next: Compound = 'medium';
+  /** The player picked these tires, so stop suggesting others. */
+  private picked = false;
   private card: SetupCard | null = null;
+  private gridCard: HTMLElement | null = null;
   private race: Race | null = null;
-  private rivals: Rivals | null = null;
+  private readonly stage: Stage;
   private others: Racer[] = [];
   private previous: CarPlace[] = [];
   private phase: 'setup' | 'racing' | 'done' = 'setup';
@@ -57,15 +65,19 @@ export class RaceSession implements Session {
   private stuckFor = 0;
   private lastPosition = 0;
   private shownResults = 0;
+  private stopsSeen = 0;
+
   private readonly laps: number[]; // about what each level laps in
   private readonly best: number | null;
   private tuning: string;
 
-  constructor(private readonly game: Game, private readonly ground: TrackGround, renderer: THREE.WebGLRenderer, private readonly ui: HTMLElement) {
+  /** With a season, this is one of its races: the grid, laps and weather are already decided. */
+  constructor(private readonly game: Game, private readonly ground: TrackGround, renderer: THREE.WebGLRenderer, private readonly ui: HTMLElement, private readonly season: Season | null = null) {
     const { track } = ground;
     this.skill = raceSkillFor(track);
     this.tuning = tuningName(game.config);
     this.world = new TrackWorld(renderer, track, []);
+    this.stage = new Stage(this.world, game.config);
     this.panel = new RacePanel(ui);
     this.tires = new TirePanel(ui);
     this.radioPanel = new RadioPanel(ui);
@@ -96,7 +108,21 @@ export class RaceSession implements Session {
   }
 
   begin(): void {
-    this.showSetup();
+    if (this.season) this.showGrid();
+    else this.showSetup();
+  }
+
+  /** A race of the championship: show the grid and wait for the player. */
+  private showGrid(): void {
+    this.phase = 'setup';
+    this.line();
+    this.panel.show(false);
+    this.tires.root.hidden = true;
+    if (!this.skill) return;
+    const { laps, grid } = this.race!.setup;
+    const round = this.season!.results.length + 1;
+    this.gridCard?.remove();
+    this.gridCard = gridCard(this.ui, `Round ${round}: ${this.ground.track.name}`, `${laps} laps. You start ${placeText(grid.indexOf(PLAYER) + 1)}.`, grid, () => this.start());
   }
 
   private showSetup(): void {
@@ -128,38 +154,51 @@ export class RaceSession implements Session {
     if (!race || !me || this.phase !== 'racing') return;
     const kinds = race.weather.kind === 'dry' ? DRY_COMPOUNDS : COMPOUNDS;
     this.next = kinds[(kinds.indexOf(this.next) + 1) % kinds.length];
+    this.picked = true;
     if (me.call && me.pit?.phase !== 'stopped') me.call = this.next;
+  }
+
+  /** What the team would fit if you stopped now. */
+  private suggestion(): Compound {
+    const race = this.race!;
+    const { water } = race;
+    return race.advice(race.me!)?.stop ?? (water > 0.4 ? 'wet' : water > 0.12 ? 'inter' : race.setup.laps - race.me!.lapsDone > 6 ? 'hard' : 'medium');
   }
 
   /** Put everyone on the grid. */
   private line(): void {
     const { game, ground } = this;
-    const { cars, laps, level, start, weather, tires } = this.card!.choices;
-    this.seed = (this.seed * 48271 + 11) % 2147483647;
+    const { season } = this;
+    const round = season?.rounds[season.results.length];
+    const { cars, laps, level, start, weather, tires } = season && round
+      ? { cars: season.grid!.length, laps: season.laps, level: season.level, start: 'back' as const, weather: round.weather, tires: 'team' as const } : this.card!.choices;
+    this.seed = round ? round.seed : (this.seed * 48271 + 11) % 2147483647;
     // Quicker drivers tend to start further forward, with some luck mixed in.
     const luck = (n: number) => { const v = Math.sin(this.seed * 0.001 + n * 78.233) * 43758.5453; return v - Math.floor(v); };
     const field = FIELD.slice(0, cars - 1).map((e) => ({ e, form: e.traits.pace + 0.014 * luck(e.number) })).sort((a, b) => a.form - b.form).map(({ e }) => e);
-    const slot = start === 'front' ? 0 : start === 'middle' ? Math.floor(cars / 2) - 1 : cars - 1;
-    const grid = [...field.slice(0, slot), PLAYER, ...field.slice(slot)];
-    const { limit } = RACE_LEVELS.find((l) => l.name === level)!;
+    const place = start === 'front' ? 0 : start === 'middle' ? Math.floor(cars / 2) - 1 : cars - 1;
+    const grid = season ? season.grid!.map(entrantByCode) : [...field.slice(0, place), PLAYER, ...field.slice(place)];
+    const slot = grid.indexOf(PLAYER);
+    const { limit } = RACE_LEVELS.find((l) => l.name === level) ?? RACE_LEVELS[1];
     this.race = new Race(ground, game.config, { laps, grid, limit, seed: this.seed, weather, tires: tires === 'team' ? undefined : tires, wetSkill: wetSkillFor(ground.track) }, this.skill!, { slot, sim: game.sim, place: (s) => game.place(s) });
+    this.race.pitHelp = settings.help.pits;
     this.radio = new Radio(this.race, this.race.me!, game.config);
-    this.next = this.race.advice(this.race.me!)?.stop ?? 'medium';
+    this.next = this.suggestion();
+    this.picked = false;
     this.radioPanel.clear();
     this.others = this.race.racers.filter((r) => r !== this.race!.me);
     this.previous = this.others.map(placeOf);
-    this.rivals?.dispose();
-    this.rivals = new Rivals(game.config, this.others.map((r) => r.entrant));
-    this.world.scene.add(this.rivals.root);
+    this.stage.cast(this.others.map((r) => r.entrant), grid);
     this.panel.begin(cars);
-    this.stuckFor = this.wantsBack = this.shownResults = 0;
+    this.stuckFor = this.wantsBack = this.shownResults = this.stopsSeen = 0;
     this.lastPosition = slot + 1;
   }
 
   private start(): void {
     if (this.phase !== 'setup' || !this.race) return;
-    this.card!.root.remove();
-    this.card = null;
+    this.card?.root.remove();
+    this.gridCard?.remove();
+    this.card = this.gridCard = null;
     this.phase = 'racing';
     this.panel.show(true);
     this.tires.root.hidden = false;
@@ -167,8 +206,11 @@ export class RaceSession implements Session {
 
   restart(): void {
     if (this.phase === 'setup') return this.start();
+    // In a championship the result stands.
+    if (this.season && this.phase === 'done') return this.toWeekend();
     this.endAutopilot();
-    this.showSetup();
+    if (this.season) this.showGrid();
+    else this.showSetup();
   }
 
   /** Back on the road, as soon as there is a gap in the traffic. */
@@ -195,6 +237,62 @@ export class RaceSession implements Session {
     if (this.phase === 'racing') this.endAutopilot();
   }
 
+  // --- For the pause menu, the replay and the steering wheel's display ---
+
+  driving(): boolean {
+    return this.phase === 'racing';
+  }
+
+  choices(): PauseChoice[] {
+    if (!this.season) return [{ label: 'Drive hot laps here', run: () => go('laps', this.ground.track.id) }];
+    return this.phase === 'done' ? [] : [{ label: 'Leave this race', run: () => go('weekend') }];
+  }
+
+  /** Save the result once everyone it depends on is home, then go to the standings. */
+  private toWeekend(): void {
+    const { race, season } = this;
+    if (!race || !season) return;
+    // Let the cars still on the road finish, without drawing it.
+    for (let n = 0; !race.over && n < 120 * 130; n++) {
+      race.before();
+      const me = race.me!;
+      this.game.sim.stepWith(me.controls);
+      race.after();
+    }
+    season.results.push(resultOf(race));
+    season.grid = null;
+    saveSeason(localStorage, season);
+    go('weekend');
+  }
+
+  cast(): Cast {
+    const { race } = this;
+    const now = (): Taped[] => race!.racers.map((r) => ({ car: r.car, ...(r === race!.me ? this.game.sim.controls : r.controls) }));
+    return { names: race!.racers.map((r) => r.entrant.name), mine: race!.me!.id, sky: () => race!, now };
+  }
+
+  heard(): { car: Racer['car']; throttle: number }[] {
+    return this.phase === 'setup' ? [] : this.others.map((r) => ({ car: r.car, throttle: r.controls.throttle }));
+  }
+
+  showTape(others: RivalView[], mine: RivalView, sky: Sky, dt: number): void {
+    this.stage.update(others, { car: mine.car, x: mine.at.x, y: mine.at.y, z: mine.at.z }, sky, dt);
+    this.stage.crews(others.length ? this.race!.racers.map((r) => ({ box: r.id % this.world.pits.count, working: false, color: r.entrant.team.main })) : [], null);
+  }
+
+  dash(): { left: [string, string]; right: [string, string]; delta: string; good: boolean } {
+    const { race } = this;
+    const me = race?.me;
+    if (!race || !me) return { left: ['', ''], right: ['', ''], delta: '', good: true };
+    const ahead = race.order[me.position - 2];
+    const behind = race.order[me.position];
+    const gap = race.time > 3 ? (ahead ? race.gapTo(me, ahead) : behind ? race.gapTo(behind, me) : null) : null;
+    return {
+      left: ['LAP', `${Math.min(me.lapsDone + 1, race.setup.laps)}/${race.setup.laps}`], right: ['PLACE', `${me.position}/${race.order.length}`],
+      delta: gap === null ? (race.racing ? '' : 'WAIT FOR THE LIGHTS') : ahead ? `+${gap.toFixed(1)}  ${ahead.entrant.code}` : `${behind.entrant.code} ${gap.toFixed(1)} BEHIND`, good: !ahead,
+    };
+  }
+
   control(_raw: RawInput): Controls | 'wait' | null {
     const { race } = this;
     if (!race || this.phase === 'setup') return 'wait';
@@ -210,6 +308,7 @@ export class RaceSession implements Session {
   stepped(): void {
     const { race, game } = this;
     if (!race) return;
+    race.pitHelp = settings.help.pits;
     race.after();
     const me = race.me!;
     const { hud } = game;
@@ -230,16 +329,17 @@ export class RaceSession implements Session {
       // The AI brings your car home while the results are up.
       if (!me.driver) { game.testing(true); race.giveDriver(me); }
       this.panel.beside(false, false);
-      this.panel.showResults(race, me);
+      this.panel.showResults(race, me, this.after);
       this.shownResults = race.racers.filter((r) => r.finish !== null).length;
     }
   }
 
-  frame(_at: CarPlace, behind: number, dt: number): void {
-    const { race, rivals } = this;
-    if (!race || !rivals) return;
+  frame(here: CarPlace, behind: number, dt: number): void {
+    const { race, stage } = this;
+    if (!race) return;
     const blend = 1 - behind / STEP;
-    rivals.update(this.others.map((r, k) => {
+    const me = race.me!;
+    stage.update(this.others.map((r, k) => {
       const a = this.previous[k];
       const b = placeOf(r);
       // A car that was just put back should jump, not slide across the scene.
@@ -247,7 +347,13 @@ export class RaceSession implements Session {
       const mix = (key: 'x' | 'y' | 'z' | 'slopeX' | 'slopeY') => lerp(a[key], b[key], t);
       const at = { x: mix('x'), y: mix('y'), z: mix('z'), slopeX: mix('slopeX'), slopeY: mix('slopeY'), heading: a.heading + wrapAngle(b.heading - a.heading) * t };
       return { car: r.car, at, braking: r.controls.brake, sun: this.world.sunAt(at.x, at.y) };
-    }), this.world.eye, dt);
+    }), { car: me.car, x: here.x, y: here.y, z: here.z }, race, dt);
+    stage.crews(race.racers.map((r) => ({ box: r.id % this.world.pits.count, working: r.pit?.phase === 'stopped', color: r.entrant.team.main })),
+      me.call !== null || me.pit?.phase === 'in' || me.pit?.phase === 'stopped' ? me.id % this.world.pits.count : null);
+  }
+
+  resized(heightPixels: number, fov: number): void {
+    this.stage.resize(heightPixels, fov);
   }
 
   readouts(): void {
@@ -259,13 +365,15 @@ export class RaceSession implements Session {
     const me = race.me!;
     this.panel.update(race, me);
     this.tires.update(race, me, this.next, this.game.config);
+    if (me.stops.length !== this.stopsSeen) { this.stopsSeen = me.stops.length; this.picked = false; }
+    if (!this.picked && me.call === null) this.next = this.suggestion();
     const message = this.radio!.update();
     if (message) this.radioPanel.show(message);
     this.radioPanel.tick();
     this.drawMap(race);
     if (this.phase === 'done') {
       const home = race.racers.filter((r) => r.finish !== null).length;
-      if (home !== this.shownResults) { this.shownResults = home; this.panel.showResults(race, me); }
+      if (home !== this.shownResults) { this.shownResults = home; this.panel.showResults(race, me, this.after); }
       return;
     }
     const length = this.ground.track.count * this.ground.track.gap;
@@ -286,6 +394,10 @@ export class RaceSession implements Session {
     this.lastPosition = me.position;
   }
 
+  private get after(): string {
+    return this.season ? 'Standings' : 'New race';
+  }
+
   private drawMap(race: Race): void {
     if (this.map.root.hidden) return;
     const color = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
@@ -300,6 +412,6 @@ export class RaceSession implements Session {
     if (tuning === this.tuning) return;
     this.tuning = tuning;
     // The others planned their lap with the old numbers, so start over.
-    if (this.phase !== 'setup') { this.game.hud.toast('Numbers changed', 'The race starts over so everyone has the same car', 3); this.restart(); }
+    if (this.phase !== 'setup' && !this.season) { this.game.hud.toast('Numbers changed', 'The race starts over so everyone has the same car', 3); this.restart(); }
   }
 }

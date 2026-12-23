@@ -3,10 +3,13 @@ import type { Race, Racer } from '../race/race';
 import { COMPOUNDS, TIRE_NAMES, type Compound } from '../sim/tires';
 import { WEATHER_KINDS, type WeatherKind } from '../race/weather';
 import { TRACKS } from '../tracks';
+import type { Entrant } from '../race/entrants';
 import { tireBadge } from './raceInfo';
 import { gapText, lapText, make } from './timing';
 
 const hex = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
+/** A small flag in the team's colors. */
+export const paint = (e: Entrant) => `<span class="tower-team"><i style="background:linear-gradient(90deg,${hex(e.team.main)} 62%,${hex(e.team.accent)} 62%)"></i></span>`;
 const swatch = (r: Racer) => `<i style="background:linear-gradient(90deg,${hex(r.entrant.team.main)} 62%,${hex(r.entrant.team.accent)} 62%)"></i>`;
 export const placeText = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 
@@ -70,6 +73,23 @@ export class SetupCard {
   }
 }
 
+/** The grid before a championship race, two by two as the cars stand. */
+export function gridCard(parent: HTMLElement, title: string, note: string, grid: Entrant[], start: () => void): HTMLElement {
+  const root = make('race-card grid-card', parent, 'section');
+  make('', root, 'h1').textContent = title;
+  make('card-note', root, 'p').textContent = note;
+  const list = make('grid-list', root, 'ol');
+  grid.forEach((e, k) => {
+    const row = make(e.code === 'YOU' ? 'you' : '', list, 'li');
+    row.innerHTML = `<span class="tower-place">${k + 1}</span>${paint(e)}<b>${e.name}</b>`;
+  });
+  const b = make('go', root, 'button') as HTMLButtonElement;
+  b.type = 'button';
+  b.innerHTML = '<kbd>Enter</kbd> Start race';
+  b.addEventListener('click', () => { b.blur(); start(); });
+  return root;
+}
+
 export class RacePanel {
   private readonly top: HTMLElement;
   private readonly cells: Record<'lap' | 'place' | 'last' | 'best', HTMLElement>;
@@ -128,6 +148,7 @@ export class RacePanel {
     order.forEach((r, k) => {
       const { row, place, swatch: team, code, gap, tire } = this.rows[k];
       row.classList.toggle('you', r === me);
+      row.classList.toggle('far', k > 0 && Math.abs(r.position - me.position) > 2);
       row.classList.toggle('home', r.finish !== null);
       place.textContent = String(k + 1);
       const name = r.entrant.code;
@@ -153,7 +174,7 @@ export class RacePanel {
     this.sides[1].hidden = !right;
   }
 
-  showResults(race: Race, me: Racer): void {
+  showResults(race: Race, me: Racer, next: string): void {
     const [winner] = race.order;
     const fastest = race.racers.reduce<Racer | null>((a, b) => (b.bestLap !== null && (a === null || b.bestLap < a.bestLap!) ? b : a), null);
     const rows = race.order.map((r, k) => {
@@ -166,6 +187,6 @@ export class RacePanel {
     this.results.hidden = false;
     this.results.innerHTML = `<h1>${me.finish === null ? 'Race over' : `You finished ${placeText(me.position)}`}</h1>
       <table><thead><tr><th></th><th></th><th>Driver</th><th title="Places won or lost since the start">Places</th><th>Time</th><th>Tires</th><th>Best lap</th></tr></thead><tbody>${rows.join('')}</tbody></table>
-      <p><kbd>Enter</kbd> Race again</p>`;
+      <p><kbd>Enter</kbd> ${next} <kbd>Y</kbd> Watch the replay</p>`;
   }
 }

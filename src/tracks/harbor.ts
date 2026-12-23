@@ -30,7 +30,7 @@ export const harbor: TrackSource = {
   ],
   hills: [{ after: 'Breakwater', along: 0.4, height: 2 }],
   startLine: { after: 'Breakwater', along: 0.4 },
-  rough: 2.1,
+  rough: 1.95,
   warm: 1.5,
   pit: { after: 'Breakwater', from: 40, to: 590, side: 'left' },
   sectors: [{ after: 'Arcade 2', along: 0.4 }, { after: 'Lighthouse', along: 0.5 }],

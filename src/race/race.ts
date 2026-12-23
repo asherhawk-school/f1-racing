@@ -20,7 +20,7 @@ import { randomFrom } from '../track/forest';
 import type { Track } from '../track/build';
 import type { TrackGround } from '../track/ground';
 import type { Entrant } from './entrants';
-import { PitLane, TURN_IN, type PitVisit } from './pits';
+import { LONG_STOP, PitLane, TURN_IN, type PitVisit } from './pits';
 import { expectWater, options, startingTires, type Option, type Situation } from './strategy';
 import { Weather, type WeatherKind } from './weather';
 
@@ -104,6 +104,8 @@ export class Racer implements Seen {
   /** Laps on this set of tires when it was fitted, to work out its age. */
   fittedAt = 0;
   usedWet = false;
+  /** Stops come only from `call`, set from outside. The team keeps quiet. */
+  ownCalls = false;
   taste: Partial<Record<Compound, number>> = {};
   /** Extra seconds of advantage this team wants to see before it stops. */
   patience = 0;
@@ -287,18 +289,27 @@ export class Race {
     return r.driver !== null || this.pitHelp;
   }
 
+  /** Someone is in the way of turning in now. Whoever misses the entry tries again next lap. */
+  private pitBlocked(r: Racer): boolean {
+    const { sign } = this.ground.track.pit;
+    // Two cars cannot turn in side by side, unless there is no other lap to do it.
+    const lastChance = this.setup.laps - r.total / this.length <= 1.4;
+    return this.racers.some((o) => {
+      if (o === r || o.inPit) return false;
+      const gap = lapGap(r.along, o.along, this.length);
+      if (o.pit?.phase === 'in') return !lastChance && gap > -2 && gap < 7;
+      // Nor may anyone cut across a car on the pit side, or brake in front of one that is about to come past there.
+      return (o.side - r.side) * sign > -1.2 && gap < 6.5 && gap > -6.5 - Math.max(0, o.pace - r.pace) * 0.7;
+    });
+  }
+
   private watchPits(r: Racer): void {
     const { lane } = this;
     const { pit } = this.ground.track;
     const past = lane.past(r.along);
     r.inPit = lane.inside(past, r.side);
     if (!r.pit) {
-      // Two cars cannot turn in side by side. The one behind tries again next lap, unless there is none.
-      const blocked = () => r.driver && this.setup.laps - r.total / this.length > 1.4 && this.racers.some((o) => {
-        const gap = lapGap(r.along, o.along, this.length);
-        return o !== r && o.pit?.phase === 'in' && gap > -2 && gap < 7;
-      });
-      const turnsIn = r.call !== null && r.finish === null && this.time > 5 && past >= -TURN_IN && past < 8 && this.pitDriven(r) && !blocked();
+      const turnsIn = r.call !== null && r.finish === null && this.time > 5 && past >= -TURN_IN && past < 8 && this.pitDriven(r) && !this.pitBlocked(r);
       if (!turnsIn && !(r.inPit && past < pit.wallTo)) return;
       const wants = r.call ?? r.car.tires!.kind;
       r.pit = { phase: r.finish === null ? 'in' : 'out', past, startPast: past, startSide: r.side, box: lane.boxOf(r.id), tires: wants, wait: 0, stood: 0, speeding: false };
@@ -313,12 +324,15 @@ export class Race {
       v.speeding = true;
       this.punish(r, this.config.rules.pitSpeed, 'Speeding in the pit lane');
     }
-    const atBox = Math.abs(past - v.box) * this.ground.track.gap < 2.6 && Math.abs(r.side * pit.sign - pit.box) < 2;
+    this.watchPitJam(r, v, past, speed);
+    const long = (past - v.box) * this.ground.track.gap;
+    const atBox = long > -2.6 && long < LONG_STOP && Math.abs(r.side * pit.sign - pit.box) < 3;
     if (v.phase === 'in' && speed < 0.6 && atBox) {
       const { fastest, slowest } = this.config.pits;
       const luck = this.random();
       v.phase = 'stopped';
-      v.wait = fastest + (slowest - fastest) * luck * luck;
+      // A car that stopped too far on costs the crew a few steps.
+      v.wait = fastest + (slowest - fastest) * luck * luck + Math.max(0, long - 2.6) * 0.3;
       this.events.push({ type: 'pit-stop', who: r });
     } else if (v.phase === 'stopped') {
       v.wait -= STEP;
@@ -327,13 +341,33 @@ export class Race {
         this.fit(r, v.tires, v.stood);
         v.phase = 'out';
       }
-    } else if (v.phase === 'in' && past > v.box + 8) v.phase = 'out'; // drove past the box
+    } else if (v.phase === 'in' && (long > LONG_STOP || (long > 2.6 && speed < 0.6))) v.phase = 'out'; // missed the box
     // Back on the road, or never went in.
     if (past > pit.span - 8 || past < -TURN_IN - 30 || (past > pit.wallFrom + 6 && !r.inPit)) {
       r.pit = null;
       r.driver?.settle(r);
       this.events.push({ type: 'pit-out', who: r });
     }
+  }
+
+  /** Someone who is stuck in the pit lane and is not just waiting in line gets pushed straight by the crews. */
+  private watchPitJam(r: Racer, v: PitVisit, past: number, speed: number): void {
+    const { track } = this.ground;
+    const { pit, gap } = track;
+    const queue = this.racers.some((o) => {
+      const ahead = (this.lane.past(o.along) - past) * gap;
+      return o !== r && o.pit !== null && ahead > 0 && ahead < 9 && Math.abs(o.side - r.side) < 2.5;
+    });
+    const crooked = Math.abs(wrapAngle(r.car.heading - track.heading[r.car.place])) > 0.5;
+    r.stuckFor = this.pitDriven(r) && v.phase !== 'stopped' && speed < 1 && (!queue || crooked) ? r.stuckFor + STEP : 0;
+    if (r.stuckFor < 3) return;
+    const inside = past > pit.wallFrom - 14 && past < pit.wallTo + 14;
+    const side = inside ? pit.sign * pit.lane : r.side;
+    const clear = this.racers.every((o) => o === r || o.pit?.phase === 'stopped' || Math.abs(lapGap(o.along, r.along, this.length)) > 7 || Math.abs(o.side - side) > 2.4);
+    if (!clear && r.stuckFor < 8) return;
+    const i = r.car.place;
+    this.move(r, { x: track.x[i] - Math.sin(track.heading[i]) * side, y: track.y[i] + Math.cos(track.heading[i]) * side, heading: track.heading[i], speed: 0, place: i });
+    this.note('stuck', 0, r);
   }
 
   // --- Rules ---
@@ -404,6 +438,11 @@ export class Race {
       if (!r.driver) continue;
       if (this.time < r.reaction) Object.assign(r.controls, { steer: 0, throttle: 0, brake: 1 });
       else r.controls = r.driver.drive(r, this.racers);
+      // On the way to a stop with a car alongside on the pit side: ease off and slot in behind it.
+      if (r.call && r.finish === null) {
+        const meters = this.lane.past(r.along) * this.ground.track.gap;
+        if (meters > -200 && meters < 8 && this.pitBlocked(r)) r.controls = { ...r.controls, throttle: r.controls.throttle * 0.3 };
+      }
     }
   }
 
@@ -447,7 +486,7 @@ export class Race {
       // Think about stopping three times a lap, the last time just before the pits.
       const third = Math.floor((((r.total / this.length) % 1) + 1 - 0.02) * 3) + 3 * r.lapsDone;
       const close = this.toPits(r.along) < 0.04 && r.pit === null;
-      if (r.driver && r.finish === null && !r.pit && (third !== r.thought || (close && this.steps % 120 === 0))) {
+      if (r.driver && !r.ownCalls && r.finish === null && !r.pit && (third !== r.thought || (close && this.steps % 120 === 0))) {
         r.thought = third;
         this.strategy(r);
       }
@@ -580,6 +619,11 @@ export class Race {
       x: t.x[index] - Math.sin(t.heading[index]) * side, y: t.y[index] + Math.cos(t.heading[index]) * side,
       heading: t.heading[index], speed: 0, place: index,
     };
+    this.move(r, start);
+    return true;
+  }
+
+  private move(r: Racer, start: Start): void {
     if (r === this.me) this.player!.place(start);
     else r.sim.reset(start);
     const last = r.along;
@@ -588,6 +632,5 @@ export class Race {
     r.stuckFor = 0;
     r.rescues++;
     r.driver?.settle(r);
-    return true;
   }
 }

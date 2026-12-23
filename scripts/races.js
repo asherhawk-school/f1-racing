@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { LEVELS } from '../src/ai/driver';
-import { raceSkillFor } from '../src/ai/learned';
+import { raceSkillFor, wetSkillFor } from '../src/ai/learned';
 import { defaultConfig } from '../src/config';
 import { runRace } from '../src/race/report';
 import { buildTrack } from '../src/track/build';
@@ -29,7 +29,7 @@ if (!isMainThread) {
   parentPort.on('message', (job) => {
     const config = defaultConfig();
     for (const [name, value] of job.set) { const [group, key] = name.split('.'); config[group][key] = Number(value); }
-    parentPort.postMessage(runRace(ground, skill, config, job));
+    parentPort.postMessage(runRace(ground, skill, config, { ...job, wetSkill: wetSkillFor(track) }));
   });
 } else {
   setPriority(10);

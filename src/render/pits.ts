@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { FIELD, PLAYER } from '../race/entrants';
 import type { Track } from '../track/build';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvas, pictureOf } from './world';
 
 /** Everyone in the order of the default boxes. The race says which box belongs to whom. */
@@ -21,6 +22,25 @@ function board(text: string, back: string, ink: string, w = 256, h = 128): THREE
   g.textBaseline = 'middle';
   g.fillText(text, w / 2, h * 0.55, w * 0.92);
   return pictureOf(el);
+}
+
+/** Someone in overalls and a helmet, facing +x. White parts take the team's color. */
+function person(): THREE.BufferGeometry {
+  const part = (g: THREE.BufferGeometry, shade: number) => {
+    const flat = g.index ? g.toNonIndexed() : g;
+    flat.deleteAttribute('uv');
+    const n = flat.attributes.position.count;
+    return flat.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(shade), 3));
+  };
+  const limb = (r: number, long: number, x: number, y: number, z: number, lean = 0) => new THREE.CapsuleGeometry(r, long, 2, 7).rotateZ(lean).translate(x, y, z);
+  return mergeGeometries([
+    part(new THREE.CapsuleGeometry(0.17, 0.36, 3, 9).scale(0.8, 1, 1.15).translate(0, 1.17, 0), 1),
+    part(limb(0.085, 0.62, 0, 0.45, 0.1), 0.85), part(limb(0.085, 0.62, 0, 0.45, -0.1), 0.85),
+    part(limb(0.06, 0.42, 0.17, 1.16, 0.25, 0.85), 1), part(limb(0.06, 0.42, 0.17, 1.16, -0.25, 0.85), 1),
+    part(new THREE.SphereGeometry(0.145, 12, 9).translate(0.02, 1.64, 0), 0.9),
+    part(new THREE.SphereGeometry(0.125, 10, 7).scale(0.7, 0.45, 0.95).translate(0.085, 1.65, 0), 0.03),
+    part(new THREE.BoxGeometry(0.22, 0.09, 0.1).translate(0.04, 0.045, 0.1), 0.05), part(new THREE.BoxGeometry(0.22, 0.09, 0.1).translate(0.04, 0.045, -0.1), 0.05),
+  ]);
 }
 
 export class PitBuildings {
@@ -100,8 +120,7 @@ export class PitBuildings {
     this.marker.visible = false;
     this.root.add(this.marker);
 
-    const person = new THREE.CapsuleGeometry(0.19, 1.15, 3, 7).translate(0, 0.78, 0);
-    this.crew = new THREE.InstancedMesh(person, new THREE.MeshLambertMaterial(), 12 * 9);
+    this.crew = new THREE.InstancedMesh(person(), new THREE.MeshLambertMaterial({ vertexColors: true }), 12 * 9);
     this.crew.count = 0;
     this.crew.frustumCulled = false;
     this.root.add(this.crew);
@@ -121,6 +140,10 @@ export class PitBuildings {
     g.textBaseline = 'middle';
     g.fillText(String(limit), 128, 138);
     return pictureOf(el);
+  }
+
+  get count(): number {
+    return this.track.pit.boxes.length;
   }
 
   /** Put names over the garage doors: for each box, which entrant it belongs to. */
@@ -159,7 +182,8 @@ export class PitBuildings {
         const forward = working ? (k === 8 ? 3.6 : (k % 4 < 2 ? 1.9 : -1.6) + (k > 3 ? 0.7 : 0)) : -3.2 + k * 0.8;
         const left = working ? (k === 8 ? 0 : (k % 2 ? 1.65 : -1.65)) : pit.sign * 2.15;
         const bob = working && k < 8 ? 0.62 + 0.06 * Math.sin(time * 11 + k * 2.1) : 1;
-        spot.makeRotationY(h).scale(new THREE.Vector3(1, bob, 1));
+        // Everyone looks at the car.
+        spot.makeRotationY(h + (working ? (k === 8 ? Math.PI : left > 0 ? -Math.PI / 2 : Math.PI / 2) : -pit.sign * Math.PI / 2)).scale(new THREE.Vector3(1, bob, 1));
         spot.setPosition(base.x + Math.cos(h) * forward - Math.sin(h) * left, base.y, base.z - (Math.sin(h) * forward + Math.cos(h) * left));
         this.crew.setMatrixAt(n, spot);
         this.crew.setColorAt(n++, color);

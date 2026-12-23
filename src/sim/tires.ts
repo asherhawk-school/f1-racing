@@ -27,7 +27,9 @@ export interface Tires {
 }
 
 /** Sets the scale of wear, per joule, so that a medium tire does its laps at a good pace on an average track. */
-const WEAR = 0.336e-6;
+const WEAR = 0.56e-6;
+/** Rain tires are made of softer rubber. The road is slower in the rain, so they still do their laps. */
+const RAIN_RUBBER = 1.6;
 
 type PerKind = Record<Compound, number>;
 const baseGrip = (c: Config): PerKind => ({ soft: c.compounds.softGrip, medium: c.compounds.mediumGrip, hard: c.compounds.hardGrip, inter: c.compounds.interGrip, wet: c.compounds.wetGrip });
@@ -82,7 +84,7 @@ export function useTires(t: Tires, rub: ArrayLike<number>, load: (i: number) => 
   const r = c.rubber;
   const [, to] = window(t.kind, c);
   const mean = (rub[0] + rub[1] + rub[2] + rub[3]) / 4;
-  const laps = life(c)[t.kind];
+  const laps = life(c)[t.kind] / (isSlick(t.kind) ? 1 : RAIN_RUBBER);
   for (let i = 0; i < 4; i++) {
     const work = 0.25 * rub[i] + 0.75 * mean; // the car is set up so that no tire does all the work
     const wet = water(i);

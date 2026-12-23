@@ -14,6 +14,7 @@
  */
 import { GRAVITY, STEP, SUBSTEPS, type Config } from '../config';
 import { FLAT, PIT, ROAD, newPoint, type Ground, type SurfaceKind } from './ground';
+import { REVERSE, autoGear, gearForce, gearTop } from './gears';
 import { DEG, approach, clamp } from './math';
 import { gripCurve, gripPerSlip } from './tire';
 import { tireGrip, useTires, waterGrip, type Tires } from './tires';
@@ -41,6 +42,8 @@ export interface Help {
   traction: TractionLevel;
   brakes: boolean;
   slide: boolean;
+  /** Shift by hand. Never faster than the automatic, which is what everyone else has. */
+  manual?: boolean;
 }
 
 export interface Wheel {
@@ -77,6 +80,8 @@ export interface CarState {
   impact: number; // speed into a wall during the last step, m/s. 0 = no contact.
   bump: number; // closing speed against another car during the last step, m/s. 0 = no contact.
   air: Air;
+  /** 1 to 8, or -1 for reverse. */
+  gear: number;
   /** The set of tires on the car, or null for tires that are always at their best. */
   tires: Tires | null;
   /** Grip of the front and rear tires right now from their type, heat, wear and the water, compared with ideal. */
@@ -115,7 +120,7 @@ export function createCar(c: Config, x = 0, y = 0, heading = 0, speed = 0, groun
     tractionActive: false,
     brakeHelpActive: false,
     z: here.height, slopeX: here.slopeX, slopeY: here.slopeY, heave: 0, place: here.place, impact: 0, bump: 0,
-    air: { drag: 1, down: 1, front: 1 },
+    air: { drag: 1, down: 1, front: 1 }, gear: autoGear(1, speed, c),
     tires: null, gripFront: 1, gripRear: 1,
   };
   for (const w of car.wheels) w.spin = speed / c.tire.radius;
@@ -193,6 +198,8 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config, g
 
   car.tractionActive = false;
   car.brakeHelpActive = false;
+  const inReverse = car.gear === REVERSE;
+  if (!inReverse && !help.manual) car.gear = autoGear(car.gear, Math.max(0, (car.wheels[RL].spin + car.wheels[RR].spin) / 2) * radius, c);
   readGround(car, c, ground, toFront, toRear, halfTrack);
   feelTires(car, c);
 
@@ -224,7 +231,9 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config, g
 
     // --- Engine: constant power, limited by gearing at low speed ---
     const rearSpin = Math.max(0, (car.wheels[RL].spin + car.wheels[RR].spin) / 2);
-    const drive = throttle * Math.min(c.car.maxDriveForce, c.car.power / Math.max(rearSpin * radius, 1));
+    const drive = inReverse
+      ? -throttle * c.gearbox.reverseForce * clamp(3 * (1 + (car.wheels[RL].spin * radius) / gearTop(REVERSE, c)), 0, 1)
+      : throttle * Math.min(c.car.maxDriveForce, help.manual ? gearForce(car.gear, rearSpin * radius, c) : c.car.power / Math.max(rearSpin * radius, 1));
     const coast = (1 - throttle) * c.car.coastForce;
     const diff = clamp(car.wheels[RL].spin - car.wheels[RR].spin, -40, 40) * c.car.diffLock * 0.5;
 
@@ -285,7 +294,7 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config, g
       let spin = solve(driveTorque, dragTorque + brakeTorque);
 
       // Traction control and brake help only ever take torque away.
-      if (!isFront && throttle > 0 && help.traction > 0 && brake === 0) {
+      if (!isFront && !inReverse && throttle > 0 && help.traction > 0 && brake === 0) {
         const allowed = help.traction === 2
           ? Math.sqrt(Math.max(0.02, c.help.tractionHighSlip ** 2 - slipSide * slipSide))
           : c.help.tractionLowSlip;

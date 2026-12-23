@@ -43,6 +43,7 @@ if (!isMainThread) {
 
   /** Hand out one lap at a time, so a slow core never holds up the rest. */
   const drive = (jobs) => new Promise((resolve, reject) => {
+    if (!jobs.length) return resolve([]); // a round where nothing helped
     const results = new Array(jobs.length);
     let next = 0;
     let done = 0;

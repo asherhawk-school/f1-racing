@@ -33,6 +33,9 @@ export interface PitVisit {
   speeding: boolean;
 }
 
+/** The crew still reaches a car that slid this far past its box, m. */
+export const LONG_STOP = 8;
+
 /** A car as the pit lane sees it. */
 export type PitCar = Seen & { pit: PitVisit | null };
 
@@ -87,8 +90,8 @@ export class PitLane {
     return lane + pit.sign * (pit.box - pit.lane) * (v.stood === 0 && v.phase === 'out' ? 0 : to * (1 - smooth((past - v.box - 1) / 14)));
   }
 
-  /** Fastest speed for this spot in the lane. */
-  private pace(v: PitVisit): number {
+  /** Fastest speed for this spot in the lane. With less grip, `hold` below 1, all braking starts earlier. */
+  private pace(v: PitVisit, hold: number): number {
     const { pit, gap } = this.ground.track;
     const { past } = v;
     const limit = this.speedLimit * 0.985;
@@ -96,11 +99,11 @@ export class PitLane {
     if (past < pit.wallFrom) {
       // Slow enough to swing over, then down to the limit.
       const shift = Math.abs(pit.sign * pit.lane - v.startSide);
-      most = Math.min(most, Math.max(20, (pit.wallFrom - 6 - v.startPast) * gap * Math.sqrt(11 / (6 * Math.max(1, shift)))));
+      most = Math.min(most, Math.max(20, (pit.wallFrom - 6 - v.startPast) * gap * Math.sqrt((11 * hold) / (6 * Math.max(1, shift)))));
     }
-    if (past < pit.limitTo) most = Math.min(most, Math.sqrt(limit * limit + 2 * 14 * Math.max(0, pit.limitFrom - 3 - past) * gap));
+    if (past < pit.limitTo) most = Math.min(most, Math.sqrt(limit * limit + 2 * 14 * hold * Math.max(0, pit.limitFrom - 3 - past) * gap));
     else if (past < pit.span - 6) most = Math.min(most, 27);
-    if (v.phase === 'in') most = Math.min(most, Math.sqrt(2 * 6.5 * Math.max(0, (v.box - past) * gap - 0.15)));
+    if (v.phase === 'in') most = Math.min(most, Math.sqrt(2 * 6.5 * hold * Math.max(0, (v.box - past) * gap - 0.15)));
     return most;
   }
 
@@ -126,7 +129,9 @@ export class PitLane {
       ? steerForForce(car, push + GRAVITY * t.tilt[place], c)
       : clamp(Math.atan(c.car.wheelbase * turn) / steeringLimit(c, speed, car.gripFront), -1, 1);
 
-    let most = this.pace(v);
+    const grip = Math.min(car.gripFront, car.gripRear);
+    const hold = clamp(1.15 * grip, 0.2, 1);
+    let most = this.pace(v, hold);
     for (const o of others) {
       if (o.id === me.id) continue;
       const gap = (this.past(o.along) - v.past) * t.gap;
@@ -134,9 +139,9 @@ export class PitLane {
       // One at a time through the entry: whoever is ahead goes first, even when side by side.
       const merging = o.pit !== null && o.pit.phase === 'in' && v.phase === 'in' && v.past < 60;
       if (Math.abs(o.side - me.side) > 2.3 && !merging) continue;
-      most = Math.min(most, Math.sqrt(2 * 6 * Math.max(0, gap - LONG - 1.6)) + Math.max(0, o.pace) * 0.9);
+      most = Math.min(most, Math.sqrt(2 * 6 * hold * Math.max(0, gap - LONG - 1.6)) + Math.max(0, o.pace) * 0.9);
     }
-    const force = c.car.mass * (clamp(7 * (most - speed), -braking, 9) + GRAVITY * t.slope[place]);
+    const force = c.car.mass * (clamp(7 * (most - speed), -braking, Math.min(9, 9.5 * grip)) + GRAVITY * t.slope[place]);
     const pedal = pedals(force, speed, c);
     // Feel for a locking wheel and ease off.
     const lock = Math.max(...car.wheels.map((w) => -w.slipLong));

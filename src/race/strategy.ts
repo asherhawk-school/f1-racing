@@ -42,7 +42,7 @@ export function stint(kind: Compound, wear: number, from: number, to: number, s:
     const part = Math.min(1, to - at);
     const water = s.water(at + part / 2);
     // Rain tires on a dry road overheat, which wears them much faster.
-    const cooked = !isSlick(kind) && water < 0.12 ? 1.9 : 1;
+    const cooked = !isSlick(kind) && water < 0.12 ? 1.75 : 1;
     const wears = ((s.wearing ?? 1) * cooked * part) / lapsGoodFor(kind, c);
     const grip = compoundGrip(kind, water, c) * wearGrip(used + wears / 2, c);
     time += part * s.lapTime * (1 + GRIP_TO_TIME * (1 / grip - 1));

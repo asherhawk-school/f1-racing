@@ -46,7 +46,7 @@ describe('pit stops', () => {
     // Back on the road with nothing hit and no penalty.
     expect(race.incidents).toHaveLength(0);
     expect(r.penalties).toHaveLength(0);
-  }, 60000);
+  });
 
   test.concurrent('when everyone has to stop at once, everyone does, with no big crash', async () => {
     const c = defaultConfig();
@@ -56,7 +56,7 @@ describe('pit stops', () => {
     expect(race.racers.every((r) => r.stops.length >= 1)).toBe(true);
     expect(race.racers.flatMap((r) => r.penalties.map((p) => p.reason))).not.toContain('No tire change');
     expect(race.bigCrashes).toHaveLength(0);
-  }, 90000);
+  });
 });
 
 describe('rules', () => {
@@ -103,5 +103,5 @@ describe('rules', () => {
     const refused = race.racers[0];
     if (!refused.stops.length) expect(refused.penalties.at(-1)).toMatchObject({ seconds: 30, reason: 'No tire change' });
     for (const [k, r] of race.order.entries()) if (k) expect(r.result!).toBeGreaterThanOrEqual(race.order[k - 1].result!);
-  }, 60000);
+  });
 });

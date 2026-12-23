@@ -51,7 +51,10 @@ describe('the start', () => {
     expect(most).toBe(5);
     race.racers.forEach((r, k) => expect(Math.hypot(r.car.x - from[k][0], r.car.y - from[k][1])).toBeLessThan(0.05));
     until(race, () => race.time > 4);
-    for (const r of race.racers) expect(speedOf(r.car)).toBeGreaterThan(25);
+    // Those at the back may have to tuck in behind someone first.
+    const speeds = race.racers.map((r) => speedOf(r.car)).sort((a, b) => a - b);
+    expect(speeds[0]).toBeGreaterThan(15);
+    expect(speeds[3]).toBeGreaterThan(25);
   });
 });
 

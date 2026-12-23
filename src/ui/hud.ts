@@ -1,5 +1,7 @@
 /** Everything drawn over the 3D view except the graphs and the developer menu. */
+import { ACTIONS, keyName, onSettings, settings, type Action } from '../settings';
 import { speedOf } from '../sim/car';
+import { REVERSE, rpmOf } from '../sim/gears';
 import type { CircleWatch } from '../sim/circleWatch';
 import type { Simulation } from '../sim/simulation';
 import type { PadCircle } from '../pad';
@@ -15,7 +17,8 @@ function html(markup: string): HTMLElement {
 export class Hud {
   private readonly dash = html(`<div class="dash">
     <div class="pedal stop" title="Brake"><i></i></div>
-    <div class="speed"><b>0</b><span>km/h</span><div class="wheelbar"><i></i></div></div>
+    <div class="speed"><b>0</b><span></span><div class="revs"><i></i></div><div class="wheelbar"><i></i></div></div>
+    <div class="gear" title="Gear">1</div>
     <div class="pedal gas" title="Throttle"><i></i></div></div>`);
   private readonly chips = html(`<div class="help-chips">
     <div class="chip"><kbd>1</kbd><span>Traction control</span><b></b></div>
@@ -31,19 +34,42 @@ export class Hud {
   private readonly stop = this.dash.querySelector<HTMLElement>('.stop i')!;
   private readonly steer = this.dash.querySelector<HTMLElement>('.wheelbar i')!;
 
-  /** extraKeys are shown between the driving keys and the general ones. */
-  constructor(parent: HTMLElement, extraKeys: [string, string][]) {
-    const rows: [string, string][] = [
-      ['W or ↑', 'Throttle'], ['S or ↓', 'Brake'], ['A D or ← →', 'Steer'], ...extraKeys,
-      ['P', 'Pause'], ['G', 'Live graphs'], ['T', 'Developer menu'], ['M', 'Sound on or off'], ['H', 'Hide this card'],
-    ];
-    const caps = (text: string) => text.split(' ').map((k) => (k === 'or' ? k : `<kbd>${k}</kbd>`)).join(' ');
-    this.keys = html(`<div class="keys">${rows.map(([k, what]) => `<div>${caps(k)}</div><span>${what}</span>`).join('')}</div>`);
+  private readonly unit = this.dash.querySelector<HTMLElement>('.speed span')!;
+  private readonly gear = this.dash.querySelector<HTMLElement>('.gear')!;
+  private readonly revs = this.dash.querySelector<HTMLElement>('.revs i')!;
+
+  /** Keys the player can change, then fixed ones. */
+  constructor(parent: HTMLElement, private readonly actions: Action[], private readonly fixed: [string, string][]) {
+    this.keys = html('<div class="keys"></div>');
+    this.listKeys();
+    onSettings(() => this.listKeys());
     parent.append(this.dash, this.chips, this.keys, this.bannerBox, this.toastBox);
   }
 
-  toggleKeys(): void {
-    this.keys.hidden = !this.keys.hidden;
+  private listKeys(): void {
+    const { keys, help } = settings;
+    // The second choice of keys, such as the arrows, comes after an "or".
+    const all = (...list: Action[]) => [0, 1].map((k) => list.map((a) => keys[a][k]).filter(Boolean).map(keyName).join(' ')).filter(Boolean).join(' or ');
+    const names: Partial<Record<Action, string>> = { reset: 'Back on the road', box: 'Pit stop', tires: 'Choose tires', view: 'Change view', lookBack: 'Look back' };
+
+    const rows: [string, string][] = [
+      [all('throttle'), 'Throttle'], [all('brake'), 'Brake'], [all('left', 'right'), 'Steer'],
+      ...(help.manual ? [[all('gearUp', 'gearDown'), 'Gear up, down'] as [string, string]] : []),
+      ...ACTIONS.filter((a) => this.actions.includes(a)).map((a) => [all(a), names[a] ?? a] as [string, string]),
+      ...this.fixed, ['Esc', 'Pause and settings'], ['H', 'Hide this card'],
+    ];
+    const caps = (text: string) => text.split(' ').map((k) => (k === 'or' ? k : `<kbd>${k}</kbd>`)).join(' ');
+    this.keys.innerHTML = rows.map(([k, what]) => `<div>${caps(k)}</div><span>${what}</span>`).join('');
+  }
+
+  toggleKeys(show = Boolean(this.keys.hidden)): void {
+    this.keys.hidden = !show;
+  }
+
+  /** Hide the speed when the steering wheel shows it, and everything during a replay. */
+  dress(dash: boolean, rest: boolean): void {
+    this.dash.hidden = !dash;
+    this.chips.hidden = !rest;
   }
 
   /** The message showing now, if any. */
@@ -68,17 +94,24 @@ export class Hud {
     this.toastEnds = performance.now() + seconds * 1000;
   }
 
-  update(sim: Simulation): void {
+  update(sim: Simulation, busy: { braking: boolean } = { braking: false }): void {
     if (!this.toastBox.hidden && performance.now() > this.toastEnds) this.toastBox.hidden = true;
     const { car, controls, help } = sim;
-    this.speed.textContent = String(Math.round(speedOf(car) * 3.6));
+    const { units } = settings;
+    this.speed.textContent = String(Math.round(speedOf(car) * (units === 'mph' ? 2.23694 : 3.6)));
+    this.unit.textContent = units;
+    this.gear.textContent = car.gear === REVERSE ? 'R' : String(car.gear);
+    const c = sim.config;
+    const rev = rpmOf(car.gear, ((car.wheels[2].spin + car.wheels[3].spin) / 2) * c.tire.radius, controls.throttle, c) / c.gearbox.redline;
+    this.revs.style.transform = `scaleX(${Math.min(1, rev).toFixed(3)})`;
+    this.dash.classList.toggle('shift', rev > 0.955);
     this.gas.style.transform = `scaleY(${controls.throttle.toFixed(3)})`;
     this.stop.style.transform = `scaleY(${controls.brake.toFixed(3)})`;
     this.steer.style.left = `${(50 - controls.steer * 50).toFixed(1)}%`;
 
     const states: [string, boolean, boolean][] = [
       [TRACTION[help.traction], help.traction > 0, car.tractionActive],
-      [help.brakes ? 'ON' : 'OFF', help.brakes, car.brakeHelpActive],
+      [settings.help.autoBrake ? 'FULL' : help.brakes ? 'ON' : 'OFF', help.brakes || settings.help.autoBrake, car.brakeHelpActive || busy.braking],
       [help.slide ? 'ON' : 'OFF', help.slide, false],
     ];
     states.forEach(([label, on, busy], i) => {

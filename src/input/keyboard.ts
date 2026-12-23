@@ -6,13 +6,19 @@
  * screen refreshes 30 or 144 times a second.
  */
 import type { RawInput } from '../sim/controls';
+import { settings, type Action } from '../settings';
 
-const BINDINGS: Record<string, 'left' | 'right' | 'throttle' | 'brake'> = {
-  ArrowLeft: 'left', KeyA: 'left',
-  ArrowRight: 'right', KeyD: 'right',
-  ArrowUp: 'throttle', KeyW: 'throttle',
-  ArrowDown: 'brake', KeyS: 'brake', Space: 'brake',
-};
+type Driving = 'left' | 'right' | 'throttle' | 'brake';
+const DRIVING: readonly Driving[] = ['left', 'right', 'throttle', 'brake'];
+
+/** What the player has set this key to do, if anything. */
+export const actionOf = (code: string): Action | null => (Object.keys(settings.keys) as Action[]).find((a) => settings.keys[a].includes(code)) ?? null;
+
+function driving(code: string): Driving | null {
+  const action = actionOf(code) as Driving | null;
+  if (action) return DRIVING.includes(action) ? action : null;
+  return code === 'Space' ? 'brake' : null;
+}
 
 export class KeyTimeline {
   private queue: { time: number; code: string; down: boolean }[] = [];
@@ -20,7 +26,7 @@ export class KeyTimeline {
   private lastSide: 'left' | 'right' | null = null;
 
   static handles(code: string): boolean {
-    return code in BINDINGS;
+    return driving(code) !== null;
   }
 
   push(time: number, code: string, down: boolean): void {
@@ -39,10 +45,10 @@ export class KeyTimeline {
       const { code, down } = this.queue.shift()!;
       if (down) this.held.add(code);
       else this.held.delete(code);
-      const action = BINDINGS[code];
+      const action = driving(code);
       if (down && (action === 'left' || action === 'right')) this.lastSide = action;
     }
-    const on = (action: string) => [...this.held].some((code) => BINDINGS[code] === action);
+    const on = (action: string) => [...this.held].some((code) => driving(code) === action);
     const left = on('left');
     const right = on('right');
     // With both held, the most recent press wins, which makes quick flicks reliable.

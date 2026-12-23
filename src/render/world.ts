@@ -1,6 +1,8 @@
 /** What every place in the game shares: sky, sun, haze and distant hills. */
 import * as THREE from 'three';
 
+export type Quality = 'low' | 'medium' | 'high';
+
 export interface HillLayer { r: number; base: number; tall: number; color: number; seed: number; flat?: boolean }
 
 export interface WorldLook {
@@ -118,6 +120,16 @@ export class World {
     this.light.shadow.bias = -0.0004;
     this.light.shadow.normalBias = 0.02;
     this.scene.add(this.far, this.light, this.light.target, this.ambient);
+  }
+
+  /** Fewer, or no, shadows for slower computers. */
+  setQuality(level: Quality): void {
+    this.light.castShadow = level !== 'low';
+    const size = level === 'high' ? 2048 : 1024;
+    if (this.light.shadow.mapSize.x === size) return;
+    this.light.shadow.mapSize.set(size, size);
+    this.light.shadow.map?.dispose();
+    this.light.shadow.map = null;
   }
 
   /** Clouds from 0 (none) to 1 (dark, with the horizon lost in rain). */

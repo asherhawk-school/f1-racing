@@ -6,12 +6,13 @@ import type { CarPlace } from './carModel';
 
 /** Follows behind the car, swinging partly toward where it is really going so slides read clearly. */
 export class ChaseCamera {
-  readonly camera = new THREE.PerspectiveCamera(58, 1, 0.2, 6000);
   private yaw = 0;
   private pull = 0;
   private time = 0;
   private fresh = true;
   private climb = 0;
+
+  constructor(readonly camera = new THREE.PerspectiveCamera(58, 1, 0.2, 6000)) {}
 
   /** Jump straight into place, for example after a reset. */
   snap(): void {
@@ -50,6 +51,7 @@ export class ChaseCamera {
     const sy = buzz * (Math.sin(t * 73 + 0.7) + Math.sin(t * 113));
 
     this.camera.position.set(x - cos * back - sin * sx, z + k.height - this.climb * back + sy, -(y - sin * back + cos * sx));
+    this.camera.up.set(0, 1, 0);
     this.camera.lookAt(x + cos * k.lookAhead, z + 0.75 + this.climb * k.lookAhead + sy * 0.6, -(y + sin * k.lookAhead));
     const fov = k.fov + k.fovSpeed * Math.min(1, fast * fast * 0.4 + fast * 0.6);
     if (Math.abs(fov - this.camera.fov) > 0.01) {

@@ -11,7 +11,8 @@ import type { Config } from '../config';
 import type { Entrant } from '../race/entrants';
 import { FR, RL, WHEELS, type CarState } from '../sim/car';
 import { clamp } from '../sim/math';
-import { CarModel, LIME, VIOLET, makeWheel, standOn, type CarPlace } from './carModel';
+import { TIRE_COLORS, type Compound } from '../sim/tires';
+import { BAND, CarModel, LIME, VIOLET, makeWheel, standOn, type CarPlace } from './carModel';
 
 /** Closer than this gets the better shape, m. */
 const NEAR = 45;
@@ -41,7 +42,7 @@ function flatten(group: THREE.Group): THREE.BufferGeometry {
       if (own) c.setRGB(own.getX(i), own.getY(i), own.getZ(i));
       else c.copy(material.color);
       color.set([c.r, c.g, c.b], i * 3);
-      paint[i] = lamp ? LAMP : is(c, VIOLET) ? MAIN : is(c, LIME) ? ACCENT : FIXED;
+      paint[i] = lamp ? LAMP : is(c, VIOLET) ? MAIN : is(c, LIME) || is(c, BAND) ? ACCENT : FIXED;
     }
     for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
     g.setAttribute('color', new THREE.BufferAttribute(color, 3));
@@ -168,6 +169,8 @@ function shade(): THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
     new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
 }
 
+const BANDS = Object.fromEntries(Object.entries(TIRE_COLORS).map(([kind, color]) => [kind, new THREE.Color(color)])) as Record<Compound, THREE.Color>;
+
 export interface RivalView { car: CarState; at: CarPlace; braking: number; sun: number }
 
 export class Rivals {
@@ -192,12 +195,12 @@ export class Rivals {
     const body = (detail: number) => flatten(new CarModel(c, false, detail, null).body);
     const look = { vertexColors: true, roughness: 0.36, metalness: 0.12 };
     const paintwork = fieldMaterial(look, true);
-    const rubber = fieldMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.1, side: THREE.DoubleSide, envMapIntensity: 0.6 }, false);
+    const rubber = fieldMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.1, side: THREE.DoubleSide, envMapIntensity: 0.6 }, true);
     this.near = new Batch(body(0.5), paintwork, room, true, true);
     this.far = new Batch(body(0.25), paintwork, room, false, true);
-    const wheel = (detail: number) => { const g = flatten(makeWheel(c.tire.radius, 0.32, detail)); g.deleteAttribute('paint'); return g; };
-    this.nearWheels = new Batch(wheel(0.5), rubber, room * 4, true, false);
-    this.farWheels = new Batch(wheel(0.22), rubber, room * 4, false, false);
+    const wheel = (detail: number) => flatten(makeWheel(c.tire.radius, 0.32, detail));
+    this.nearWheels = new Batch(wheel(0.5), rubber, room * 4, true, true);
+    this.farWheels = new Batch(wheel(0.22), rubber, room * 4, false, true);
 
     const map = numberSheet(cars);
     const numbers = new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -239,6 +242,7 @@ export class Rivals {
         this.plates.setMatrixAt(this.plates.count, part);
         this.slots.setX(this.plates.count++, k);
       }
+      const band = BANDS[car.tires?.kind ?? 'soft'];
       for (const i of WHEELS) {
         const spin = this.spin[k];
         spin[i] = (spin[i] - car.wheels[i].spin * dt) % (Math.PI * 2);
@@ -247,7 +251,7 @@ export class Rivals {
         if (!front) turn.scale(new THREE.Vector3(1, 1, 1.25)); // rear tires are wider
         turn.setPosition(front ? this.frontX : this.frontX - c.car.wheelbase, c.tire.radius, (i === 0 || i === RL ? -1 : 1) * (c.car.trackWidth / 2));
         part.multiplyMatrices(place, turn);
-        (close ? nearWheels : farWheels).add(part, this.sun[k], 0);
+        (close ? nearWheels : farWheels).add(part, this.sun[k], 0, band, band);
       }
     });
     for (const b of [near, far, nearWheels, farWheels]) b.done();

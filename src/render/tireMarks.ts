@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { Config } from '../config';
 import { FL, FR, RL, WHEELS, speedOf, type CarState } from '../sim/car';
-import { CURB, GRASS, GRAVEL } from '../sim/ground';
+import { CURB, GRASS, GRAVEL, SAND } from '../sim/ground';
 import { clamp } from '../sim/math';
 
 const MAX_QUADS = 9000;
@@ -29,6 +29,7 @@ export function wheelPosition(car: CarState, i: number, c: Config): { x: number;
 const RUBBER = [0.004, 0.004, 0.005] as const;
 const EARTH = [0.07, 0.045, 0.02] as const;
 const RUT = [0.2, 0.16, 0.1] as const;
+const SAND_RUT = [0.3, 0.17, 0.09] as const;
 
 export class SkidMarks {
   readonly mesh: THREE.Mesh;
@@ -60,7 +61,7 @@ export class SkidMarks {
   update(car: CarState, c: Config): void {
     for (const i of WHEELS) {
       const surface = car.wheels[i].surface;
-      const loose = surface === GRASS || surface === GRAVEL;
+      const loose = surface === GRASS || surface === GRAVEL || surface === SAND;
       // Grass and gravel show tracks even without sliding. Curbs hide them.
       const level = surface === CURB ? 0 : loose ? (speedOf(car) > 2 ? 0.6 : 0) : slideLevel(car, i, c);
       if (level <= 0.01) {
@@ -78,7 +79,7 @@ export class SkidMarks {
       const len = Math.hypot(dx, dy) || 1;
       const ox = (-dy / len) * half;
       const oy = (dx / len) * half;
-      const tone = surface === GRASS ? EARTH : surface === GRAVEL ? RUT : RUBBER;
+      const tone = surface === GRASS ? EARTH : surface === GRAVEL ? RUT : surface === SAND ? SAND_RUT : RUBBER;
       const now = { ...p, lx: p.x + ox, ly: p.y + oy, rx: p.x - ox, ry: p.y - oy, a: 0.2 + 0.55 * level, tone };
       if (prev && prev.tone === tone) this.quad(prev, now);
       this.last[i] = now;
@@ -149,10 +150,10 @@ export class Smoke {
   update(car: CarState, c: Config, dt: number): void {
     for (const i of WHEELS) {
       const surface = car.wheels[i].surface;
-      const dusty = surface === GRAVEL ? 1 : surface === GRASS ? 0.35 : 0;
+      const dusty = car.wheels[i].water > 0.1 ? 0 : surface === GRAVEL || surface === SAND ? 1 : surface === GRASS ? 0.35 : 0;
       const level = dusty > 0 ? dusty * clamp(speedOf(car) / 20, 0, 1) : slideLevel(car, i, c, 1.5);
       if (level <= 0) continue;
-      const tone = surface === GRAVEL ? [0.62, 0.52, 0.38] : surface === GRASS ? [0.4, 0.36, 0.24] : [0.8, 0.78, 0.76];
+      const tone = surface === SAND ? [0.78, 0.55, 0.37] : surface === GRAVEL ? [0.62, 0.52, 0.38] : surface === GRASS ? [0.4, 0.36, 0.24] : [0.8, 0.78, 0.76];
       this.owed[i] += level * 70 * dt;
       const p = wheelPosition(car, i, c);
       while (this.owed[i] >= 1) {

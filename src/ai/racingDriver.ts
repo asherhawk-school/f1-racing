@@ -64,7 +64,8 @@ const SETTLE = Float64Array.from({ length: TICKS }, (_, k) => 1 - Math.exp(-(k *
 /** Offsets from the racing line to consider, m. */
 const LANES = [0, 1.4, -1.4, 2.8, -2.8, 4.2, -4.2, 5.6, -5.6, 7.5, -7.5];
 
-interface Future { seen: Seen; gap: Float64Array; side: Float64Array; pace: Float64Array }
+/** `side` if it follows the racing line as usual, `held` if it stays in its lane instead, and how much to worry about that. */
+interface Future { seen: Seen; gap: Float64Array; side: Float64Array; held: Float64Array; doubt: number; pace: Float64Array }
 
 export class RacingDriver {
   plan: Plan;
@@ -291,20 +292,22 @@ export class RacingDriver {
     const { plan, n } = this;
     const gap = new Float64Array(TICKS);
     const side = new Float64Array(TICKS);
+    const held = new Float64Array(TICKS);
     const pace = new Float64Array(TICKS);
     let i = this.sample(seen.along);
     const usual = plan.speed[i];
     const off = seen.side - plan.side[i];
     // How fast it is crossing the road, beyond what the line itself does here.
     const lineDrift = ((plan.side[(i + 3) % n] - plan.side[i]) / (3 * this.gap)) * seen.pace;
-    let habit = this.habit.get(seen.id) ?? 0.8;
+    let habit = this.habit.get(seen.id) ?? 0.7;
     if (Math.abs(lineDrift) > 0.8 && seen.pace > 10) {
       habit += 0.06 * (clamp(seen.drift / lineDrift, 0, 1) - habit);
       this.habit.set(seen.id, habit);
     }
     const slip = clamp(seen.drift - habit * lineDrift, -4, 4) * 0.45;
     const line = plan.side[i];
-    const share = clamp(seen.pace / usual, 0.82, 1.06);
+    // Someone slow who is not speeding up will probably stay slow, for whatever reason.
+    const share = clamp(seen.pace / usual, seen.car.accelLong > 4 ? 0.82 : 0.55, 1.06);
     const lost = seen.pace < usual * 0.5 && seen.car.accelLong < 2;
     let at = lapGap(me.along, seen.along, n * this.gap);
     let v = Math.max(0, seen.pace);
@@ -313,13 +316,14 @@ export class RacingDriver {
       pace[k] = v;
       const settle = SETTLE[k];
       side[k] = lost ? seen.side + clamp(seen.drift, -5, 5) * 0.5 * settle : clamp(habit * plan.side[i] + (1 - habit) * line + off + slip * settle, this.right[i], this.left[i]);
+      held[k] = seen.side + slip * settle;
       if (!lost) v = Math.min(v + (this.launch(v, 1) - this.drag * v * v) * TICK, plan.cap[i] * share, Math.max(v, plan.speed[i] * 1.04));
       // Someone already braking hard probably keeps at it for a moment, wherever we would brake.
       if (k < 4 && seen.car.accelLong < -10) v = Math.max(0, Math.min(v, pace[k] + seen.car.accelLong * TICK));
       at += v * TICK;
       i = this.sample(seen.along + (at - gap[0]));
     }
-    return { seen, gap, side, pace };
+    return { seen, gap, side, held, doubt: clamp((0.95 - habit) * 2.5, 0, 1), pace };
   }
 
   /** How good a path at this offset looks, in meters gained. */
@@ -344,6 +348,8 @@ export class RacingDriver {
           // Side by side. Touching is terrible, close is uncomfortable.
           if (beside < 0.12) score -= gap > LONG - 1.2 ? 1.5 * soon : (gap < -LONG + 1.2 ? 1 : 9) * soon;
           else if (beside < style.space + 0.2) score -= 1.1 * soon * (style.space + 0.2 - beside) / style.space;
+          // It may not follow the line at all. Do not turn in on it.
+          if (f.doubt > 0 && beside >= 0.12 && Math.abs(gap) < LONG - 0.6 && Math.abs(f.held[k] - side) - WIDE < 0.25) score -= 6 * f.doubt * soon;
         }
         if (gap > 0 && beside < 0.3) most = Math.min(most, this.safeSpeed(v, gap - LONG - 0.6, f.pace[k]));
         // Do not move across the nose of a car that is about to arrive.
@@ -395,9 +401,29 @@ export class RacingDriver {
     const used = Math.abs(v * v * this.plan.curve[i]);
     const most = this.grip * this.limit * (GRAVITY + this.down * air * v * v);
     const free = clamp(0.6 * (most - used), 3, 8) * clamp(v / 12, 0.1, 1);
-    // Never cross the road faster than it can stop crossing it.
-    const pace = clamp(SETTLING * (this.reach(i, target) - offset) * 0.5, -4.5, 4.5);
+    // Never cross the road faster than it can stop crossing it. Where the line itself crosses, staying in lane is always allowed.
+    const { side } = this.plan;
+    const flow = ((side[(i + 3) % this.n] - side[i]) / (3 * this.gap)) * v;
+    const pace = clamp(SETTLING * (this.reach(i, target) - offset) * 0.5, -4.5 - Math.max(0, flow), 4.5 - Math.min(0, flow));
     return clamp(2 * SETTLING * (pace - rate), -free, free);
+  }
+
+  /** Whatever the plan says, never lean on a car that is right alongside. */
+  private makeRoom(me: Seen, others: readonly Seen[], push: number): number {
+    let out = push;
+    for (const o of others) {
+      if (o.id === me.id || o.inPit) continue;
+      if (Math.abs(lapGap(me.along, o.along, this.n * this.gap)) > LONG + 0.3) continue;
+      const toward = Math.sign(o.side - me.side);
+      const room = Math.abs(o.side - me.side) - WIDE;
+      const closing = (me.drift - o.drift) * toward;
+      if (room > 1.6 || room < -1 || closing < 0.2 || room - closing * 0.45 > 0.15) continue;
+      // The edge of the road is there too: moving over must stay possible.
+      const i = this.sample(me.along);
+      const free = toward > 0 ? me.side - this.right[i] : this.left[i] - me.side;
+      if (free > 0.3) out = toward > 0 ? Math.min(out, -6) : Math.max(out, 6);
+    }
+    return out;
   }
 
   private nextCorner(i: number): number {
@@ -443,6 +469,10 @@ export class RacingDriver {
         if (Math.abs(f.gap[0]) > 45) continue;
         const off = f.side[0] - plan.side[this.sample(f.seen.along)];
         lanes.push(off + WIDE + style.space + 0.25, off - WIDE - style.space - 0.25);
+        // Room beside someone who holds their lane while the line sweeps across.
+        if (f.doubt < 0.2 || f.gap[0] < -LONG || f.gap[0] > 25) continue;
+        const then = f.held[6] - plan.side[this.sample(me.along + me.pace * 6 * TICK)];
+        lanes.push(then + WIDE + style.space + 0.25, then - WIDE - style.space - 0.25);
       }
       // Someone right behind on the way to a braking zone: cover the inside, once.
       let cover = 0;
@@ -495,7 +525,7 @@ export class RacingDriver {
       this.offset = side - lineSide;
       this.offsetRate = clamp(speed * Math.sin(wrapAngle(Math.atan2(car.vy, car.vx) - plan.heading[index])), -3, 3);
     }
-    this.offsetPush = this.swerve(index, speed, this.offset, this.offsetRate, this.target, car.air.down);
+    this.offsetPush = this.makeRoom(me, others, this.swerve(index, speed, this.offset, this.offsetRate, this.target, car.air.down));
     this.offsetRate += this.offsetPush * STEP;
     this.offset += this.offsetRate * STEP;
     if (this.target === 0 && Math.abs(this.offset) < 0.02 && Math.abs(this.offsetRate) < 0.02) this.offset = this.offsetRate = this.offsetPush = 0;

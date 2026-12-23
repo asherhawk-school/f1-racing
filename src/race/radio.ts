@@ -21,7 +21,9 @@ export class Radio {
   private wasRaining = false;
   readonly log: (Message & { time: number })[] = [];
 
-  constructor(private readonly race: Race, private readonly me: Racer, private readonly c: Config) {}
+  constructor(private readonly race: Race, private readonly me: Racer, private readonly c: Config) {
+    this.wasRaining = race.rain > 0.05;
+  }
 
   private say(key: string, text: string, tone: Tone, urgent = false, again = Infinity): void {
     const before = this.said.get(key);

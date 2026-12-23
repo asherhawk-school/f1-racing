@@ -2,7 +2,7 @@
 import { TRACKS, trackById } from './tracks';
 import type { TrackSource } from './track/source';
 
-export const SCREENS = ['menu', 'laps', 'race', 'weekend', 'learn', 'pad'] as const;
+export const SCREENS = ['menu', 'laps', 'race', 'weekend', 'qualifying', 'round', 'learn', 'pad'] as const;
 export type Screen = (typeof SCREENS)[number];
 
 export function readRoute(hash: string): { screen: Screen; track: TrackSource } {

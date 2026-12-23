@@ -31,6 +31,15 @@ const table = {
     dragArea: [1.4, 0.5, 3, 0.05, 'Cd x A, m2'],
     frontShare: [0.43, 0.3, 0.6, 0.005, 'Share of downforce on the front axle'],
   },
+  gearbox: {
+    firstTop: [98, 50, 160, 1, 'First gear: road speed at the rev limit, km/h'],
+    lastTop: [372, 250, 450, 1, 'Eighth gear: road speed at the rev limit, km/h'],
+    bandFrom: [0.76, 0.5, 0.95, 0.01, 'Share of the rev limit where the engine reaches full power'],
+    redline: [12_500, 6_000, 20_000, 100, 'Rev limit, rpm. Only changes the dial and the sound'],
+    idle: [4_000, 1_000, 6_000, 100, 'Idle speed, rpm'],
+    reverseTop: [28, 5, 60, 1, 'Top speed in reverse, km/h'],
+    reverseForce: [3_500, 500, 10_000, 100, 'Push in reverse, N'],
+  },
   traffic: {
     wakeLength: [36, 5, 100, 1, 'Distance behind a car where its slipstream has faded to about a third, m'],
     wakeWidth: [1.3, 0.5, 4, 0.1, 'Half width of the slipstream right behind the car, m'],

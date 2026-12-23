@@ -18,7 +18,9 @@ import type { Track } from '../track/build';
 import type { TrackGround } from '../track/ground';
 import { speedPlan } from '../track/pace';
 import { TimingPanel, TrackMap, gapText, lapText } from '../ui/timing';
-import type { Game, Session } from './session';
+import type { PauseChoice } from '../ui/pauseMenu';
+import { go } from '../route';
+import type { Cast, Game, Session } from './session';
 
 export class TrackSession implements Session {
   readonly world: TrackWorld;
@@ -196,6 +198,35 @@ export class TrackSession implements Session {
     const saved = this.records.save(config, this.best);
     const news = old ? `${gapText(time - old.time)}. Your ghost is now this lap` : 'Your first ghost is set. Now beat it';
     hud.toast(`Best lap ${lapText(time)}`, saved ? news : `${news}. The browser would not save it`, 5);
+  }
+
+  driving(): boolean {
+    return !this.waiting;
+  }
+
+  choices(): PauseChoice[] {
+    const { id } = this.track;
+    return [
+      { label: 'Race here', run: () => go('race', id) },
+      ...(learnedFor(this.track) ? [{ label: 'Watch the AI learn', run: () => go('learn', id) }] : []),
+      { label: 'Go to the test pad', run: () => go('pad') },
+    ];
+  }
+
+  cast(): Cast {
+    return { names: ['You'], mine: 0, sky: () => ({ rain: 0, wet: null }), now: () => [{ car: this.game.sim.car, ...this.game.sim.controls }] };
+  }
+
+  showTape(): void {
+    this.ghostCar.root.visible = false;
+  }
+
+  dash(): { left: [string, string]; right: [string, string]; delta: string; good: boolean } {
+    const { timer, best, gap } = this;
+    return {
+      left: ['SECTOR', timer.running ? String(1 + this.track.sectorEnds.filter((e) => timer.progress > e).length) : '–'], right: ['BEST', best ? best.time.toFixed(1) : '–'],
+      delta: !timer.running ? 'OUT LAP' : gap === null ? lapText(timer.time).slice(0, -2) : gapText(gap, 2), good: gap === null || gap < 0,
+    };
   }
 
   numbersChanged(): void {

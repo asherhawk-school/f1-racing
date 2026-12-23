@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Config } from '../config';
 import { FL, FR, RL, WHEELS, type CarState } from '../sim/car';
-import { CURB, GRASS, GRAVEL } from '../sim/ground';
+import { CURB, GRASS, GRAVEL, SAND } from '../sim/ground';
+import { TIRE_COLORS, type Compound } from '../sim/tires';
 
 export const VIOLET = new THREE.Color(0x43209c);
 export const LIME = new THREE.Color(0xd4ff3a);
@@ -96,7 +97,11 @@ function rod(a: THREE.Vector3, b: THREE.Vector3, r: number, material: THREE.Mate
   return mesh;
 }
 
-export function makeWheel(radius: number, width: number, detail = 1): THREE.Group {
+/** The band on the tire's side. Its color says which tire it is. */
+export const BAND = new THREE.Color(0xffd23a);
+const bandMaterial = () => new THREE.MeshStandardMaterial({ color: BAND, roughness: 0.6, side: THREE.DoubleSide });
+
+export function makeWheel(radius: number, width: number, detail = 1, stripe = bandMaterial()): THREE.Group {
   const round = (n: number) => Math.max(8, Math.round(n * detail));
   const group = new THREE.Group();
   const w = width / 2;
@@ -111,7 +116,6 @@ export function makeWheel(radius: number, width: number, detail = 1): THREE.Grou
   metal.side = THREE.DoubleSide;
   group.add(tire, rim);
   const spokeMaterial = new THREE.MeshStandardMaterial({ color: 0x5b5f68, roughness: 0.3, metalness: 0.85 });
-  const stripe = new THREE.MeshStandardMaterial({ color: 0xffd23a, roughness: 0.6, side: THREE.DoubleSide });
   for (const side of [-1, 1]) {
     for (let k = 0; k < 7; k++) {
       const spoke = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.66, 0.035, 0.02), spokeMaterial);
@@ -216,9 +220,12 @@ function ghostMaterials(): { depth: THREE.Material; glow: THREE.ShaderMaterial }
 export class CarModel {
   readonly root = new THREE.Group();
   readonly body = new THREE.Group();
+  /** The parts that would block the driver's own view. */
+  private readonly head = new THREE.Group();
   private readonly wheels: { steer: THREE.Group; spin: THREE.Group }[] = [];
   private readonly rainLight: THREE.MeshStandardMaterial;
   private readonly spinAngle = [0, 0, 0, 0];
+  private readonly band = bandMaterial();
   private readonly sunlight = { value: 1 };
   private glow: THREE.ShaderMaterial | null = null;
   private time = 0;
@@ -236,11 +243,11 @@ export class CarModel {
     const carbon = new THREE.MeshStandardMaterial({ color: CARBON, roughness: 0.5, metalness: 0.3 });
     const lime = new THREE.MeshStandardMaterial({ color: LIME, roughness: 0.4 });
     const violet = new THREE.MeshPhysicalMaterial({ color: VIOLET, roughness: 0.3, clearcoat: 0.9 });
-    const add = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, tilt = 0) => {
+    const add = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, tilt = 0, to = this.body) => {
       const mesh = new THREE.Mesh(g, m);
       mesh.position.set(x, y, z);
       mesh.rotation.z = tilt;
-      this.body.add(mesh);
+      to.add(mesh);
       return mesh;
     };
 
@@ -316,10 +323,10 @@ export class CarModel {
     add(new THREE.BoxGeometry(0.03, 0.12, 0.07), this.rainLight, rear - 0.5, 0.33);
 
     // Cockpit, driver and halo.
-    add(new THREE.SphereGeometry(1, 28, 14).scale(0.46, 0.05, 0.24), new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.9 }), 0.28, 0.645);
-    add(new THREE.SphereGeometry(0.135, 28, 20), new THREE.MeshPhysicalMaterial({ color: 0xf6f3ea, roughness: 0.25, clearcoat: 1 }), 0.14, 0.76);
-    add(new THREE.SphereGeometry(0.138, 28, 10, -0.95, 1.9, 1.15, 0.55), new THREE.MeshStandardMaterial({ color: 0x101018, roughness: 0.08, metalness: 0.7, side: THREE.DoubleSide }), 0.14, 0.76);
-    add(new THREE.TorusGeometry(0.137, 0.012, 8, 32).rotateY(Math.PI / 2), lime, 0.12, 0.77);
+    add(new THREE.SphereGeometry(1, 28, 14).scale(0.46, 0.05, 0.24), new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.9 }), 0.28, 0.645, 0, 0, this.head);
+    add(new THREE.SphereGeometry(0.135, 28, 20), new THREE.MeshPhysicalMaterial({ color: 0xf6f3ea, roughness: 0.25, clearcoat: 1 }), 0.14, 0.76, 0, 0, this.head);
+    add(new THREE.SphereGeometry(0.138, 28, 10, -0.95, 1.9, 1.15, 0.55), new THREE.MeshStandardMaterial({ color: 0x101018, roughness: 0.08, metalness: 0.7, side: THREE.DoubleSide }), 0.14, 0.76, 0, 0, this.head);
+    add(new THREE.TorusGeometry(0.137, 0.012, 8, 32).rotateY(Math.PI / 2), lime, 0.12, 0.77, 0, 0, this.head);
     const hoop = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-0.2, 0.72, -0.3), new THREE.Vector3(0.1, 0.86, -0.3), new THREE.Vector3(0.45, 0.9, -0.2),
       new THREE.Vector3(0.62, 0.9, 0),
@@ -329,7 +336,7 @@ export class CarModel {
     this.body.add(rod(new THREE.Vector3(0.62, 0.9, 0), new THREE.Vector3(0.82, 0.6, 0), 0.02, carbon));
     for (const s of [-1, 1]) {
       this.body.add(rod(new THREE.Vector3(0.7, 0.6, s * 0.28), new THREE.Vector3(0.72, 0.68, s * 0.5), 0.01, carbon));
-      add(new THREE.BoxGeometry(0.05, 0.07, 0.17), violet, 0.72, 0.7, s * 0.55);
+      add(new THREE.BoxGeometry(0.05, 0.07, 0.17), violet, 0.72, 0.7, s * 0.55, 0, this.head);
     }
 
     // Suspension.
@@ -358,11 +365,13 @@ export class CarModel {
     }
 
     mergeByMaterial(this.body);
+    mergeByMaterial(this.head);
+    this.body.add(this.head);
     this.root.add(this.body);
 
     for (const i of WHEELS) {
       const steer = new THREE.Group();
-      const spin = makeWheel(R, i < RL ? 0.32 : 0.4, detail);
+      const spin = makeWheel(R, i < RL ? 0.32 : 0.4, detail, this.band);
       steer.add(spin);
       steer.position.set(i < RL ? front : rear, R, (i === FL || i === RL ? -1 : 1) * half);
       this.wheels.push({ steer, spin });
@@ -405,6 +414,16 @@ export class CarModel {
     });
   }
 
+  /** Seen from the driver's seat: no helmet, and the cockpit's own mirrors. */
+  sit(seated: boolean): void {
+    this.head.visible = !seated;
+  }
+
+  /** Paint the tires' side bands. */
+  setTires(kind: Compound): void {
+    this.band.color.set(TIRE_COLORS[kind]);
+  }
+
   private place(at: CarPlace): void {
     standOn(at, basis);
     this.root.position.setFromMatrixPosition(basis);
@@ -433,7 +452,7 @@ export class CarModel {
     // Curbs, grass and gravel shake it.
     const speed = Math.hypot(car.vx, car.vy);
     let rough = 0;
-    for (const w of car.wheels) rough += w.surface === CURB ? 0.3 : w.surface === GRASS ? 0.2 : w.surface === GRAVEL ? 0.3 : 0;
+    for (const w of car.wheels) rough += w.surface === CURB ? 0.3 : w.surface === GRASS || w.surface === SAND ? 0.2 : w.surface === GRAVEL ? 0.3 : 0;
     const shake = Math.min(1, rough) * Math.min(1, speed / 25);
     this.body.position.y = 0.014 * shake * Math.sin(this.time * 83);
     this.body.rotation.x += 0.007 * shake * Math.sin(this.time * 61 + 1);

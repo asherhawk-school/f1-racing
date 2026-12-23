@@ -309,7 +309,7 @@ export class TrackWorld extends World {
   /** The grandstand goes opposite the pits. */
   private readonly standSide: 0 | 1;
 
-  constructor(renderer: THREE.WebGLRenderer, private readonly track: Track, brakingFor: number[]) {
+  constructor(renderer: THREE.WebGLRenderer, readonly track: Track, brakingFor: number[]) {
     const look = LOOKS[track.theme];
     super(renderer, { ...look, sun: new THREE.Vector3(...look.sun).normalize() });
     const land = new Land(track);
