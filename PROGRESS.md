@@ -9,13 +9,13 @@ The plan is in [f1-racing-plan.md](f1-racing-plan.md).
     npm test         # automatic tests
     npm run build    # finished version in dist/
 
-## Stage 1: one car on a test pad
+## Stage 1: one car on a test pad (done)
 
 | Done when | State |
 |---|---|
 | Speed tests pass, within 10% | Pass |
 | Results match at 30 and 144 fps | Pass, exactly equal, also at 60, 120, 240 and stuttering |
-| Fun for five minutes in an empty parking lot | **Waiting for a person to decide** |
+| Fun for five minutes in an empty parking lot | Pass, confirmed by playing it on 2026-12-22 |
 
 Measured with the test driver and all help off:
 
