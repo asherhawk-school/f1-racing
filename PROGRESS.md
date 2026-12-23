@@ -2,6 +2,8 @@
 
 The plan is in [f1-racing-plan.md](f1-racing-plan.md).
 
+Play it at https://asherhawk-school.github.io/f1-racing/. Every push to `main` tests, builds and publishes it.
+
 ## Run it
 
     npm install
