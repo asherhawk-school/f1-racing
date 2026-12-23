@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Config } from '../config';
 import { FL, FR, RL, WHEELS, type CarState } from '../sim/car';
+import { CURB, GRASS, GRAVEL } from '../sim/ground';
 
 const VIOLET = new THREE.Color(0x43209c);
 const LIME = new THREE.Color(0xd4ff3a);
@@ -177,14 +178,40 @@ function mergeByMaterial(group: THREE.Group): void {
   }
 }
 
+/** Where to draw a car: position, heading and the slope it stands on. */
+export interface CarPlace { x: number; y: number; z: number; heading: number; slopeX: number; slopeY: number }
+
+const forward = new THREE.Vector3();
+const up = new THREE.Vector3();
+const right = new THREE.Vector3();
+const basis = new THREE.Matrix4();
+
+/** See-through, brighter at the edges, so the ghost never hides the road. */
+function ghostMaterials(): { depth: THREE.Material; glow: THREE.ShaderMaterial } {
+  const depth = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true });
+  const glow = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { strength: { value: 1 } },
+    vertexShader: `varying vec3 vN; varying vec3 vV;
+      void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-p.xyz); gl_Position = projectionMatrix * p; }`,
+    fragmentShader: `varying vec3 vN; varying vec3 vV; uniform float strength;
+      void main() { float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.6);
+        gl_FragColor = vec4(mix(vec3(0.55, 0.85, 1.0), vec3(1.0), rim), strength * (0.2 + 0.55 * rim)); }`,
+  });
+  return { depth, glow };
+}
+
 export class CarModel {
   readonly root = new THREE.Group();
   private readonly body = new THREE.Group();
   private readonly wheels: { steer: THREE.Group; spin: THREE.Group }[] = [];
   private readonly rainLight: THREE.MeshStandardMaterial;
   private readonly spinAngle = [0, 0, 0, 0];
+  private readonly sunlight = { value: 1 };
+  private glow: THREE.ShaderMaterial | null = null;
+  private time = 0;
 
-  constructor(c: Config) {
+  constructor(c: Config, ghost = false) {
     const front = c.car.wheelbase * (1 - c.car.frontWeight);
     const rear = front - c.car.wheelbase;
     const R = c.tire.radius;
@@ -326,14 +353,81 @@ export class CarModel {
       this.wheels.push({ steer, spin });
       this.root.add(steer);
     }
+
+    if (ghost) this.turnIntoGhost();
+    else this.dimInShade();
   }
 
-  update(car: CarState, x: number, y: number, heading: number, frameTime: number, braking: number): void {
-    this.root.position.set(x, 0, -y);
-    this.root.rotation.y = heading;
+  private turnIntoGhost(): void {
+    const { depth, glow } = ghostMaterials();
+    this.glow = glow;
+    const meshes: THREE.Mesh[] = [];
+    this.root.traverse((o) => { if (o instanceof THREE.Mesh) meshes.push(o); });
+    for (const mesh of meshes) {
+      if ((mesh.material as THREE.MeshStandardMaterial).map) { mesh.removeFromParent(); continue; }
+      mesh.castShadow = mesh.receiveShadow = false;
+      const shell = new THREE.Mesh(mesh.geometry, glow);
+      shell.renderOrder = 11;
+      mesh.material = depth;
+      mesh.renderOrder = 10;
+      mesh.parent!.add(shell);
+    }
+  }
+
+  /** Lets the whole car get darker under trees. */
+  private dimInShade(): void {
+    const done = new Set<THREE.Material>();
+    this.root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh) || done.has(o.material as THREE.Material)) return;
+      const material = o.material as THREE.Material;
+      done.add(material);
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.sunlight = this.sunlight;
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform float sunlight;')
+          .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.45, 1.0, sunlight);\n#include <opaque_fragment>');
+      };
+    });
+  }
+
+  private place(at: CarPlace): void {
+    this.root.position.set(at.x, at.z, -at.y);
+    // Stand square on the slope.
+    up.set(-at.slopeX, 1, at.slopeY).normalize();
+    const cos = Math.cos(at.heading);
+    const sin = Math.sin(at.heading);
+    forward.set(cos, at.slopeX * cos + at.slopeY * sin, -sin).normalize();
+    right.crossVectors(forward, up).normalize();
+    up.crossVectors(right, forward);
+    this.root.quaternion.setFromRotationMatrix(basis.makeBasis(forward, up, right));
+  }
+
+  /** Move the ghost. `strength` fades it, 0 to 1. */
+  updateGhost(at: CarPlace, steer: number, speed: number, frameTime: number, strength: number, radius: number): void {
+    this.place(at);
+    this.root.visible = strength > 0.01;
+    this.glow!.uniforms.strength.value = strength;
+    for (const i of WHEELS) {
+      this.spinAngle[i] = (this.spinAngle[i] - (speed / radius) * frameTime) % (Math.PI * 2);
+      this.wheels[i].spin.rotation.z = this.spinAngle[i];
+      if (i === FL || i === FR) this.wheels[i].steer.rotation.y = steer;
+    }
+  }
+
+  update(car: CarState, at: CarPlace, frameTime: number, braking: number, sun: number): void {
+    this.place(at);
+    this.sunlight.value += (sun - this.sunlight.value) * (1 - Math.exp(-frameTime / 0.05));
+    this.time += frameTime;
     // The body leans a little more than a real F1 car, so weight shift is easy to see.
     this.body.rotation.z = THREE.MathUtils.clamp(car.accelLong * 0.0007, -0.03, 0.02);
     this.body.rotation.x = THREE.MathUtils.clamp(car.accelSide * 0.0011, -0.035, 0.035);
+    // Curbs, grass and gravel shake it.
+    const speed = Math.hypot(car.vx, car.vy);
+    let rough = 0;
+    for (const w of car.wheels) rough += w.surface === CURB ? 0.3 : w.surface === GRASS ? 0.2 : w.surface === GRAVEL ? 0.3 : 0;
+    const shake = Math.min(1, rough) * Math.min(1, speed / 25);
+    this.body.position.y = 0.014 * shake * Math.sin(this.time * 83);
+    this.body.rotation.x += 0.007 * shake * Math.sin(this.time * 61 + 1);
     for (const i of WHEELS) {
       this.spinAngle[i] = (this.spinAngle[i] - car.wheels[i].spin * frameTime) % (Math.PI * 2);
       this.wheels[i].spin.rotation.z = this.spinAngle[i];

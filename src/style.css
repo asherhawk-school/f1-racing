@@ -70,3 +70,25 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid 
   .wheels-canvas { height: 96px; }
   .graph canvas { height: 52px; }
 }
+
+/* Lap timing, top middle */
+.timing { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 9px 14px 9px; border-radius: 10px; background: var(--panel); text-align: center; font-variant-numeric: tabular-nums; width: 392px; }
+.timing-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+.timing-clock { font: 700 32px/1.05 var(--face); min-width: 128px; }
+.timing-side { font-size: 13px; color: var(--ink-2); }
+.timing-side b { display: block; color: var(--ink); font-size: 16px; font-weight: 650; }
+.timing .void { color: #ff8a80; text-decoration: line-through; text-decoration-thickness: 1px; }
+.timing-sectors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 7px; }
+.timing-sector { padding: 2px 4px; border-radius: 5px; background: rgba(255,255,255,.1); font-size: 13px; white-space: nowrap; }
+.timing-sector.waiting { color: var(--ink-2); background: rgba(255,255,255,.05); }
+.timing-sector.faster { background: #1c7a33; }
+.timing-sector.slower { background: #8a5a00; }
+.timing-gap { margin-top: 6px; font: 650 17px/1.2 var(--face); }
+.timing-gap.faster { color: #6fe08a; }
+.timing-gap.slower { color: #ffc163; }
+.timing-note { margin-top: 4px; font-size: 14px; color: #ff8a80; }
+.map { position: absolute; right: 14px; top: 14px; width: 230px; height: 150px; border-radius: 10px; background: rgba(25,25,25,.6); }
+.toast { position: absolute; top: 27%; left: 50%; transform: translate(-50%, -50%); padding: 9px 24px 10px; border-radius: 12px; background: var(--panel); font: 700 24px/1.25 var(--face); text-align: center; }
+.toast small { display: block; font: 500 15px/1.35 var(--face); color: var(--ink-2); }
+@media (max-width: 980px) { .timing { left: 210px; transform: none; } .map { width: 160px; height: 104px; } }
+@media (max-width: 860px) { .timing { left: 196px; right: 184px; width: auto; padding: 7px 8px; } .timing-sectors, .timing-side { display: none; } .timing-row { grid-template-columns: 1fr; } .timing-clock { font-size: 25px; min-width: 0; } .timing-gap { font-size: 15px; } }

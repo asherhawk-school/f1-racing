@@ -1,7 +1,7 @@
 /** Gamepad driving: left stick steers, right trigger is throttle, left trigger is brake. */
 import type { RawInput } from '../sim/controls';
 
-export type PadButton = 'reset' | 'traction' | 'brakes' | 'slide' | 'pause';
+export type PadButton = 'reset' | 'restart' | 'traction' | 'brakes' | 'slide' | 'pause';
 
 /** Button numbers from the standard Gamepad API layout. */
 const BUTTONS: Record<number, PadButton> = {
@@ -9,6 +9,7 @@ const BUTTONS: Record<number, PadButton> = {
   4: 'brakes', // LB / L1
   5: 'traction', // RB / R1
   2: 'slide', // X / square
+  8: 'restart', // View / share
   9: 'pause', // Start / options
 };
 

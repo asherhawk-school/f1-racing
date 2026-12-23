@@ -36,10 +36,11 @@ export function loadConfig(): Config {
 const words = (key: string) => key.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase()).replace(/ [A-Z]/g, (c) => c.toLowerCase());
 
 export interface DevActions {
-  runCircle(index: number): void;
-  runTopSpeed(): void;
   frameLimit: { fps: number };
-  circleNames: string[];
+  /** Buttons that make the test driver take over. */
+  tests: { name: string; run: () => void }[];
+  /** Called after any number changes. */
+  changed: () => void;
 }
 
 export class DevMenu {
@@ -51,8 +52,7 @@ export class DevMenu {
     gui.domElement.classList.add('root');
 
     const tests = gui.addFolder('Watch the test driver');
-    actions.circleNames.forEach((name, i) => tests.add({ run: () => actions.runCircle(i) }, 'run').name(`${name} circle`));
-    tests.add({ run: () => actions.runTopSpeed() }, 'run').name('Top speed');
+    for (const t of actions.tests) tests.add({ run: t.run }, 'run').name(t.name);
     gui.add(actions.frameLimit, 'fps', { 'No limit': 0, '60 fps': 60, '30 fps': 30 }).name('Frame rate limit');
 
     const loose = config as Loose;
@@ -62,7 +62,10 @@ export class DevMenu {
         folder.add(loose[group], key, min, max, step).name(words(key)).domElement.title = help;
       }
     }
-    const save = () => localStorage.setItem(SAVE_KEY, JSON.stringify(changed(config)));
+    const save = () => {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(changed(config)));
+      actions.changed();
+    };
     gui.onFinishChange(save);
     gui.add({
       copy: () => void navigator.clipboard.writeText(JSON.stringify(changed(config), null, 2)).catch(() => undefined),
@@ -73,6 +76,7 @@ export class DevMenu {
         for (const group of Object.keys(base)) Object.assign(loose[group], base[group]);
         localStorage.removeItem(SAVE_KEY);
         gui.controllersRecursive().forEach((c) => c.updateDisplay());
+        actions.changed();
       },
     }, 'reset').name('Reset all to config.ts');
     // Buttons keep keyboard focus after a click, which would make Space press them again while driving.

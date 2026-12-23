@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { Config } from '../config';
 import { FL, FR, RL, WHEELS, speedOf, type CarState } from '../sim/car';
+import { CURB, GRASS, GRAVEL } from '../sim/ground';
 import { clamp } from '../sim/math';
 
 const MAX_QUADS = 9000;
@@ -14,14 +15,20 @@ export function slideLevel(car: CarState, wheel: number, c: Config, from = 1.05)
   return clamp((w.slip - from) / 1.6, 0, 1) * clamp(slipSpeed / 6, 0, 1) * clamp(w.load / 1200, 0, 1);
 }
 
-export function wheelPosition(car: CarState, i: number, c: Config): { x: number; y: number } {
+export function wheelPosition(car: CarState, i: number, c: Config): { x: number; y: number; z: number } {
   const front = c.car.wheelbase * (1 - c.car.frontWeight);
   const px = i === FL || i === FR ? front : front - c.car.wheelbase;
   const py = (i === FL || i === RL ? 0.5 : -0.5) * c.car.trackWidth;
   const cos = Math.cos(car.heading);
   const sin = Math.sin(car.heading);
-  return { x: car.x + px * cos - py * sin, y: car.y + px * sin + py * cos };
+  const dx = px * cos - py * sin;
+  const dy = px * sin + py * cos;
+  return { x: car.x + dx, y: car.y + dy, z: car.z + car.slopeX * dx + car.slopeY * dy };
 }
+
+const RUBBER = [0.004, 0.004, 0.005] as const;
+const EARTH = [0.07, 0.045, 0.02] as const;
+const RUT = [0.2, 0.16, 0.1] as const;
 
 export class SkidMarks {
   readonly mesh: THREE.Mesh;
@@ -29,7 +36,7 @@ export class SkidMarks {
   private readonly col = new THREE.BufferAttribute(new Float32Array(MAX_QUADS * 16), 4);
   private next = 0;
   private used = 0;
-  private last: ({ x: number; y: number; lx: number; ly: number; rx: number; ry: number; a: number } | null)[] = [null, null, null, null];
+  private last: ({ x: number; y: number; z: number; lx: number; ly: number; rx: number; ry: number; a: number; tone: readonly [number, number, number] } | null)[] = [null, null, null, null];
 
   constructor() {
     const g = new THREE.BufferGeometry();
@@ -40,11 +47,11 @@ export class SkidMarks {
     g.setIndex(new THREE.BufferAttribute(index, 1));
     g.setDrawRange(0, 0);
     const material = new THREE.MeshBasicMaterial({
-      color: 0x0c0c0e, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
     });
     this.mesh = new THREE.Mesh(g, material);
-    this.mesh.position.y = 0.016;
+    this.mesh.position.y = 0.018;
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2;
   }
@@ -52,7 +59,10 @@ export class SkidMarks {
   /** Call once per fixed step. */
   update(car: CarState, c: Config): void {
     for (const i of WHEELS) {
-      const level = slideLevel(car, i, c);
+      const surface = car.wheels[i].surface;
+      const loose = surface === GRASS || surface === GRAVEL;
+      // Grass and gravel show tracks even without sliding. Curbs hide them.
+      const level = surface === CURB ? 0 : loose ? (speedOf(car) > 2 ? 0.6 : 0) : slideLevel(car, i, c);
       if (level <= 0.01) {
         this.last[i] = null;
         continue;
@@ -68,16 +78,17 @@ export class SkidMarks {
       const len = Math.hypot(dx, dy) || 1;
       const ox = (-dy / len) * half;
       const oy = (dx / len) * half;
-      const now = { x: p.x, y: p.y, lx: p.x + ox, ly: p.y + oy, rx: p.x - ox, ry: p.y - oy, a: 0.2 + 0.55 * level };
-      if (prev) this.quad(prev, now);
+      const tone = surface === GRASS ? EARTH : surface === GRAVEL ? RUT : RUBBER;
+      const now = { ...p, lx: p.x + ox, ly: p.y + oy, rx: p.x - ox, ry: p.y - oy, a: 0.2 + 0.55 * level, tone };
+      if (prev && prev.tone === tone) this.quad(prev, now);
       this.last[i] = now;
     }
   }
 
   private quad(a: NonNullable<(typeof this.last)[number]>, b: NonNullable<(typeof this.last)[number]>): void {
     const q = this.next;
-    this.pos.array.set([a.lx, 0, -a.ly, a.rx, 0, -a.ry, b.lx, 0, -b.ly, b.rx, 0, -b.ry], q * 12);
-    this.col.array.set([1, 1, 1, a.a, 1, 1, 1, a.a, 1, 1, 1, b.a, 1, 1, 1, b.a], q * 16);
+    this.pos.array.set([a.lx, a.z, -a.ly, a.rx, a.z, -a.ry, b.lx, b.z, -b.ly, b.rx, b.z, -b.ry], q * 12);
+    this.col.array.set([...a.tone, a.a, ...a.tone, a.a, ...b.tone, b.a, ...b.tone, b.a], q * 16);
     this.pos.addUpdateRange(q * 12, 12);
     this.col.addUpdateRange(q * 16, 16);
     this.pos.needsUpdate = true;
@@ -105,6 +116,7 @@ export class Smoke {
   readonly points: THREE.Points;
   private readonly pos = new THREE.BufferAttribute(new Float32Array(PUFFS * 3), 3);
   private readonly look = new THREE.BufferAttribute(new Float32Array(PUFFS * 2), 2); // size, opacity
+  private readonly tint = new THREE.BufferAttribute(new Float32Array(PUFFS * 3), 3);
   private readonly puffs = Array.from({ length: PUFFS }, () => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 1, life: 1, strength: 0 }));
   private next = 0;
   private owed = [0, 0, 0, 0];
@@ -113,14 +125,15 @@ export class Smoke {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', this.pos);
     g.setAttribute('look', this.look);
+    g.setAttribute('tint', this.tint);
     const material = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
       uniforms: { scale: { value: 500 } },
-      vertexShader: `attribute vec2 look; varying float vAlpha; uniform float scale;
-        void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); vAlpha = look.y; gl_PointSize = look.x * scale / max(-p.z, 0.5); gl_Position = projectionMatrix * p; }`,
-      fragmentShader: `varying float vAlpha;
+      vertexShader: `attribute vec2 look; attribute vec3 tint; varying float vAlpha; varying vec3 vTint; uniform float scale;
+        void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); vAlpha = look.y; vTint = tint; gl_PointSize = look.x * scale / max(-p.z, 0.5); gl_Position = projectionMatrix * p; }`,
+      fragmentShader: `varying float vAlpha; varying vec3 vTint;
         void main() { float d = length(gl_PointCoord - 0.5) * 2.0; float a = vAlpha * pow(max(1.0 - d, 0.0), 1.4);
-          if (a < 0.003) discard; gl_FragColor = vec4(vec3(0.80, 0.78, 0.76), a);
+          if (a < 0.003) discard; gl_FragColor = vec4(vTint, a);
           #include <colorspace_fragment>
         }`,
     });
@@ -135,17 +148,22 @@ export class Smoke {
 
   update(car: CarState, c: Config, dt: number): void {
     for (const i of WHEELS) {
-      const level = slideLevel(car, i, c, 1.5);
+      const surface = car.wheels[i].surface;
+      const dusty = surface === GRAVEL ? 1 : surface === GRASS ? 0.35 : 0;
+      const level = dusty > 0 ? dusty * clamp(speedOf(car) / 20, 0, 1) : slideLevel(car, i, c, 1.5);
       if (level <= 0) continue;
+      const tone = surface === GRAVEL ? [0.62, 0.52, 0.38] : surface === GRASS ? [0.4, 0.36, 0.24] : [0.8, 0.78, 0.76];
       this.owed[i] += level * 70 * dt;
       const p = wheelPosition(car, i, c);
       while (this.owed[i] >= 1) {
         this.owed[i] -= 1;
         const s = this.puffs[this.next];
+        this.tint.setXYZ(this.next, tone[0], tone[1], tone[2]);
+        this.tint.needsUpdate = true;
         this.next = (this.next + 1) % PUFFS;
         const r = () => Math.random() - 0.5;
         Object.assign(s, {
-          x: p.x + r() * 0.4, y: 0.15 + Math.random() * 0.15, z: -p.y + r() * 0.4,
+          x: p.x + r() * 0.4, y: p.z + 0.15 + Math.random() * 0.15, z: -p.y + r() * 0.4,
           vx: car.vx * 0.22 + r() * 1.6, vy: 0.6 + Math.random() * 0.9, vz: -car.vy * 0.22 + r() * 1.6,
           age: 0, life: 0.7 + Math.random() * 1.1, strength: 0.1 + 0.24 * level,
         });

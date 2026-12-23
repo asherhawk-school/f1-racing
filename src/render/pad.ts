@@ -1,22 +1,13 @@
-/** The test pad: tarmac, paint, sky and light. */
+/** The test pad: endless tarmac and paint. */
 import * as THREE from 'three';
 import { CIRCLES, LOT, STRAIGHT } from '../pad';
+import { World, canvas, pictureOf } from './world';
 
 const TILE = 24; // meters covered by one copy of the tarmac picture
-const HAZE = 0xd9c7b4;
-export const SUN = new THREE.Vector3(-0.55, 0.42, 0.62).normalize();
 
-/** Ground coordinates to Three.js: x stays, y points into the screen, height is up. */
-export const toScene = (x: number, y: number, up = 0) => new THREE.Vector3(x, up, -y);
 
-function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
-  const el = document.createElement('canvas');
-  el.width = w;
-  el.height = h;
-  return [el, el.getContext('2d')!];
-}
-
-function tarmacTexture(): THREE.Texture {
+/** slabs: with the joints and cracks of a parking lot, or smooth like a race track. */
+export function tarmacTexture(slabs = true): THREE.Texture {
   const size = 1024;
   const [el, g] = canvas(size, size);
   g.fillStyle = '#63656a';
@@ -30,6 +21,7 @@ function tarmacTexture(): THREE.Texture {
     img.data[i + 2] += n;
   }
   g.putImageData(img, 0, 0);
+  if (!slabs) return pictureOf(el, true);
   // Slab joints and tar repairs give the eye something to judge speed by.
   const m = size / TILE;
   g.strokeStyle = 'rgba(28,29,32,0.75)';
@@ -48,11 +40,7 @@ function tarmacTexture(): THREE.Texture {
     for (let j = 0; j < 9; j++) { x += (Math.random() - 0.5) * 70; y += (Math.random() - 0.3) * 40; g.lineTo(x, y); }
     g.stroke();
   }
-  const t = new THREE.CanvasTexture(el);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 16;
-  return t;
+  return pictureOf(el, true);
 }
 
 function makeGround(): THREE.Mesh {
@@ -133,9 +121,7 @@ function groundText(text: string, x: number, y: number, heading: number, height:
   g.textAlign = 'center';
   g.fillStyle = color;
   g.fillText(text, el.width / 2, 96);
-  const map = new THREE.CanvasTexture(el);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 16;
+  const map = pictureOf(el);
   const mesh = paintMesh(
     new THREE.PlaneGeometry((height * el.width) / el.height, height).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2),
     new THREE.MeshLambertMaterial({ map }),
@@ -192,99 +178,24 @@ function makePaint(): THREE.Group {
   return group;
 }
 
-function makeSky(): THREE.Mesh {
-  const material = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: { sun: { value: SUN }, haze: { value: new THREE.Color(HAZE) } },
-    vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `
-      varying vec3 vDir; uniform vec3 sun; uniform vec3 haze;
-      void main() {
-        vec3 d = normalize(vDir);
-        float h = max(d.y, 0.0);
-        vec3 high = vec3(0.11, 0.25, 0.50);
-        vec3 mid = vec3(0.42, 0.58, 0.72);
-        vec3 c = mix(haze, mid, smoothstep(0.0, 0.22, h));
-        c = mix(c, high, smoothstep(0.12, 0.85, h));
-        float s = max(dot(d, sun), 0.0);
-        c += vec3(1.0, 0.72, 0.42) * (0.28 * pow(s, 8.0) + 0.5 * pow(s, 90.0));
-        c += vec3(1.0, 0.9, 0.75) * smoothstep(0.9993, 0.9997, s) * 6.0;
-        gl_FragColor = vec4(c, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(3500, 48, 24), material);
-  sky.frustumCulled = false;
-  return sky;
-}
-
-/** Hazy hills on the horizon, so turning is easy to see. They stay infinitely far away. */
-function makeHills(): THREE.Group {
-  const group = new THREE.Group();
-  const layers = [
-    { r: 3000, base: 60, tall: 190, color: 0xb9ada6, seed: 3 },
-    { r: 2700, base: 25, tall: 105, color: 0x97918f, seed: 11 },
-  ];
-  for (const l of layers) {
-    const n = 360;
-    const pos: number[] = [];
-    const height = (i: number) => {
-      const a = ((i % n) / n) * Math.PI * 2;
-      const w = Math.sin(a * 5 + l.seed) + 0.6 * Math.sin(a * 13 + l.seed * 2) + 0.3 * Math.sin(a * 31 + l.seed * 5) + 0.12 * Math.sin(a * 83);
-      return l.base + l.tall * Math.max(0, 0.45 + w * 0.32);
-    };
-    for (let i = 0; i < n; i++) {
-      const p = (k: number, y: number) => {
-        const a = (k / n) * Math.PI * 2;
-        return [Math.cos(a) * l.r, y, Math.sin(a) * l.r];
-      };
-      pos.push(...p(i, -30), ...p(i + 1, -30), ...p(i + 1, height(i + 1)), ...p(i, -30), ...p(i + 1, height(i + 1)), ...p(i, height(i)));
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    group.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: l.color, fog: false, side: THREE.DoubleSide })));
-  }
-  return group;
-}
-
-export class PadScene {
-  readonly scene = new THREE.Scene();
+export class PadWorld extends World {
   private readonly ground = makeGround();
-  private readonly far = new THREE.Group();
-  private readonly sun = new THREE.DirectionalLight(0xffdfb8, 3.4);
 
   constructor(renderer: THREE.WebGLRenderer) {
-    this.scene.fog = new THREE.Fog(HAZE, 250, 2300);
-    const sky = makeSky();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const skyOnly = new THREE.Scene();
-    skyOnly.add(sky);
-    this.scene.environment = pmrem.fromScene(skyOnly, 0, 1, 5000).texture;
-    pmrem.dispose();
-
-    this.far.add(sky, makeHills());
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    const cam = this.sun.shadow.camera;
-    cam.left = cam.bottom = -9;
-    cam.right = cam.top = 9;
-    cam.near = 1;
-    cam.far = 60;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.02;
-    this.scene.add(this.ground, this.far, makePaint(), this.sun, this.sun.target);
-    this.scene.add(new THREE.HemisphereLight(0xbcd3ee, 0x6d6459, 0.8));
+    super(renderer, {
+      sun: new THREE.Vector3(-0.55, 0.42, 0.62).normalize(),
+      haze: 0xd9c7b4, hazeFrom: 250, hazeTo: 2300,
+      hills: [
+        { r: 3000, base: 60, tall: 190, color: 0xb9ada6, seed: 3 },
+        { r: 2700, base: 25, tall: 105, color: 0x97918f, seed: 11 },
+      ],
+    });
+    this.scene.add(this.ground, makePaint());
   }
 
-  /** Keep the endless parts centered on the car. */
-  follow(position: THREE.Vector3, camera: THREE.Camera): void {
+  override follow(position: THREE.Vector3, camera: THREE.Camera): void {
+    super.follow(position, camera);
     this.ground.position.x = Math.round(position.x / TILE) * TILE;
     this.ground.position.z = Math.round(position.z / TILE) * TILE;
-    this.far.position.set(camera.position.x, 0, camera.position.z);
-    this.sun.target.position.copy(position);
-    this.sun.position.copy(position).addScaledVector(SUN, 30);
   }
 }

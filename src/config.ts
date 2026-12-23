@@ -102,6 +102,7 @@ const table = {
   },
   sound: {
     squeal: [0.5, 0, 1, 0.05, 'Tire squeal volume'],
+    ground: [0.5, 0, 1, 0.05, 'Volume of curbs, gravel and wall hits'],
     squealStart: [0.8, 0.3, 2, 0.05, 'Slip where squeal begins, in peaks'],
   },
 } as const satisfies Record<string, Record<string, Entry>>;

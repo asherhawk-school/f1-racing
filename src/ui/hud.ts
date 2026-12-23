@@ -21,40 +21,55 @@ export class Hud {
     <div class="chip"><kbd>1</kbd><span>Traction control</span><b></b></div>
     <div class="chip"><kbd>2</kbd><span>Brake help</span><b></b></div>
     <div class="chip"><kbd>3</kbd><span>Slide help</span><b></b></div></div>`);
-  private readonly keys = html(`<div class="keys">
-    <div><kbd>W</kbd> or <kbd>↑</kbd></div><span>Throttle</span>
-    <div><kbd>S</kbd> or <kbd>↓</kbd></div><span>Brake</span>
-    <div><kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd></div><span>Steer</span>
-    <div><kbd>R</kbd></div><span>Back to start</span>
-    <div><kbd>P</kbd></div><span>Pause</span>
-    <div><kbd>G</kbd></div><span>Live graphs</span>
-    <div><kbd>T</kbd></div><span>Developer menu</span>
-    <div><kbd>M</kbd></div><span>Sound on or off</span>
-    <div><kbd>H</kbd></div><span>Hide this card</span></div>`);
-  private readonly circle = html('<div class="circle" hidden><h2><i></i><span></span></h2><p></p></div>');
-  private readonly banner = html('<div class="banner" hidden></div>');
+  private readonly keys: HTMLElement;
+  private readonly bannerBox = html('<div class="banner" hidden></div>');
+  private readonly toastBox = html('<div class="toast" role="status" hidden></div>');
+  private toastEnds = 0;
+  private shown: [string, string] | null = null;
   private readonly speed = this.dash.querySelector('b')!;
   private readonly gas = this.dash.querySelector<HTMLElement>('.gas i')!;
   private readonly stop = this.dash.querySelector<HTMLElement>('.stop i')!;
   private readonly steer = this.dash.querySelector<HTMLElement>('.wheelbar i')!;
 
-  constructor(parent: HTMLElement) {
-    parent.append(this.dash, this.chips, this.keys, this.circle, this.banner);
+  /** extraKeys are shown between the driving keys and the general ones. */
+  constructor(parent: HTMLElement, extraKeys: [string, string][]) {
+    const rows: [string, string][] = [
+      ['W or ↑', 'Throttle'], ['S or ↓', 'Brake'], ['A D or ← →', 'Steer'], ...extraKeys,
+      ['P', 'Pause'], ['G', 'Live graphs'], ['T', 'Developer menu'], ['M', 'Sound on or off'], ['H', 'Hide this card'],
+    ];
+    const caps = (text: string) => text.split(' ').map((k) => (k === 'or' ? k : `<kbd>${k}</kbd>`)).join(' ');
+    this.keys = html(`<div class="keys">${rows.map(([k, what]) => `<div>${caps(k)}</div><span>${what}</span>`).join('')}</div>`);
+    parent.append(this.dash, this.chips, this.keys, this.bannerBox, this.toastBox);
   }
 
   toggleKeys(): void {
     this.keys.hidden = !this.keys.hidden;
   }
 
-  /** Big message in the middle. Pass null to remove it. */
-  message(text: string | null, small = ''): void {
-    this.banner.hidden = text === null;
-    if (text === null) return;
-    this.banner.textContent = text;
-    if (small) this.banner.append(Object.assign(document.createElement('small'), { textContent: small }));
+  /** The message showing now, if any. */
+  banner(): [string, string] | null {
+    return this.shown;
   }
 
-  update(sim: Simulation, watch: CircleWatch<PadCircle>, testing: string | null): void {
+  /** Big message in the middle. Pass null to remove it. */
+  message(text: string | null, small = ''): void {
+    this.shown = text === null ? null : [text, small];
+    this.bannerBox.hidden = text === null;
+    if (text === null) return;
+    this.bannerBox.textContent = text;
+    if (small) this.bannerBox.append(Object.assign(document.createElement('small'), { textContent: small }));
+  }
+
+  /** A message that goes away by itself. */
+  toast(text: string, small = '', seconds = 3): void {
+    this.toastBox.hidden = false;
+    this.toastBox.textContent = text;
+    if (small) this.toastBox.append(Object.assign(document.createElement('small'), { textContent: small }));
+    this.toastEnds = performance.now() + seconds * 1000;
+  }
+
+  update(sim: Simulation): void {
+    if (!this.toastBox.hidden && performance.now() > this.toastEnds) this.toastBox.hidden = true;
     const { car, controls, help } = sim;
     this.speed.textContent = String(Math.round(speedOf(car) * 3.6));
     this.gas.style.transform = `scaleY(${controls.throttle.toFixed(3)})`;
@@ -72,13 +87,24 @@ export class Hud {
       chip.classList.toggle('off', !on);
       chip.classList.toggle('busy', busy);
     });
+  }
+}
 
+/** Shown while following a painted circle on the test pad. */
+export class CircleCard {
+  private readonly root = html('<div class="circle" hidden><h2><i></i><span></span></h2><p></p></div>');
+
+  constructor(parent: HTMLElement) {
+    parent.append(this.root);
+  }
+
+  update(watch: CircleWatch<PadCircle>, testing: string | null): void {
     const c = watch.current;
-    this.circle.hidden = !c && !testing;
-    if (this.circle.hidden) return;
-    const dot = this.circle.querySelector<HTMLElement>('h2 i')!;
-    const title = this.circle.querySelector<HTMLElement>('h2 span')!;
-    const line = this.circle.querySelector('p')!;
+    this.root.hidden = !c && !testing;
+    if (this.root.hidden) return;
+    const dot = this.root.querySelector<HTMLElement>('h2 i')!;
+    const title = this.root.querySelector<HTMLElement>('h2 span')!;
+    const line = this.root.querySelector('p')!;
     dot.style.display = c ? '' : 'none';
     if (c) dot.style.borderColor = `#${c.color.toString(16).padStart(6, '0')}`;
     title.textContent = testing ?? `${c!.name} circle`;
