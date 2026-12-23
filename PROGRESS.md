@@ -188,7 +188,7 @@ or into a wall, or a car that had to be put back on the road. A pass counts if i
 
 ### Stage 6: weather (partly built)
 - Built: rain, water on the road that cars dry, forecasts, both wet tires, practice in the rain (`npm run practice -- --track harbor --wet`).
-- Not connected yet: `src/render/weather.ts` (rain, spray, wet road) is never updated by the game, so rain changes the grip but cannot be seen. Wet drivers go in `WET_RACES` in `src/ai/learned/index.ts`.
+- Not connected yet: `src/render/weather.ts` (rain, spray, wet road) is never updated by the game, so rain changes the grip but cannot be seen. The rain-trained drivers are saved as `src/ai/learned/*-wet.json`, but not used or tested in races yet: add them to `WET_RACES` in `src/ai/learned/index.ts`.
 - Not tested: whether a well timed stop wins a race.
 
 ### Stage 7: full weekend (partly built)
