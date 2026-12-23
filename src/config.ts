@@ -87,6 +87,9 @@ const table = {
     fovSpeed: [20, 0, 40, 1, 'Extra field of view at 300 km/h, degrees'],
     shake: [0.5, 0, 2, 0.05, 'Camera shake strength'],
   },
+  graphics: {
+    megapixels: [2.6, 0.5, 8, 0.1, 'Most pixels to draw, in millions. Lower is faster and softer. Applies when the window is resized'],
+  },
   sound: {
     squeal: [0.5, 0, 1, 0.05, 'Tire squeal volume'],
     squealStart: [0.8, 0.3, 2, 0.05, 'Slip where squeal begins, in peaks'],
