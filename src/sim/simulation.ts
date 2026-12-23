@@ -44,7 +44,9 @@ export class Simulation {
 
   reset(start: Start = this.start): void {
     this.start = start;
+    const { tires } = this.car; // moving a car does not change its tires
     this.car = createCar(this.config, start.x, start.y, start.heading, start.speed ?? 0, this.ground, start.place ?? 0);
+    this.car.tires = tires;
     Object.assign(this.controls, { steer: 0, throttle: 0, brake: 0 });
     this.steps = 0;
   }

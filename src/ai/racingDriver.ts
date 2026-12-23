@@ -12,9 +12,10 @@
 import { GRAVITY, STEP, type Config } from '../config';
 import { lapGap } from '../sim/air';
 import { BODY, slideAngle, speedOf, type CarState, type Controls } from '../sim/car';
-import { ROAD } from '../sim/ground';
+import { PIT, ROAD, isLoose } from '../sim/ground';
 import { DEG, clamp, wrapAngle } from '../sim/math';
 import { steerForForce } from '../sim/testDriver';
+import { carGrip, waterGrip, type Compound } from '../sim/tires';
 import type { TrackGround } from '../track/ground';
 import { pedals } from './driver';
 import { makePlan, type Plan, type Skill } from './line';
@@ -28,6 +29,8 @@ export interface Seen {
   /** Speed along the road and across it, m/s. */
   pace: number;
   drift: number;
+  /** Behind the pit wall, out of everyone's way. */
+  inPit?: boolean;
 }
 
 export interface Style {
@@ -35,6 +38,8 @@ export interface Style {
   defend: number;
   space: number;
   mistakes: number;
+  /** Confidence lost on a wet road, as a share of grip. */
+  rain?: number;
 }
 
 const LONG = BODY.front + BODY.rear;
@@ -51,6 +56,8 @@ const THINK_EVERY = 10;
 const SETTLING = 2.6;
 /** Most cars to plan around at once, nearest first. */
 const CROWD = 6;
+/** Wet enough for the line it learned in the rain. */
+const WET_LINE = 0.3;
 /** Trouble that is further off matters less, since plans change. */
 const FADE = Float64Array.from({ length: TICKS }, (_, k) => Math.exp(-k * TICK * 0.55));
 const SETTLE = Float64Array.from({ length: TICKS }, (_, k) => 1 - Math.exp(-(k * TICK) / 0.45));
@@ -60,7 +67,7 @@ const LANES = [0, 1.4, -1.4, 2.8, -2.8, 4.2, -4.2, 5.6, -5.6, 7.5, -7.5];
 interface Future { seen: Seen; gap: Float64Array; side: Float64Array; pace: Float64Array }
 
 export class RacingDriver {
-  readonly plan: Plan;
+  plan: Plan;
   /** Meters left of the racing line: where the car is asked to be, and where it is heading. */
   offset = 0;
   private offsetRate = 0;
@@ -73,8 +80,8 @@ export class RacingDriver {
   private readonly gap: number;
   private readonly down: number;
   private readonly drag: number;
-  private readonly left: Float64Array; // furthest the middle of the car goes to each side, from the middle of the road
-  private readonly right: Float64Array;
+  private left: Float64Array; // furthest the middle of the car goes to each side, from the middle of the road
+  private right: Float64Array;
   private readonly cap = new Float64Array(KNOTS); // speed limits along the chosen path
   private readonly trial = new Float64Array(KNOTS);
   private readonly bent = new Float64Array(KNOTS + 8);
@@ -89,19 +96,85 @@ export class RacingDriver {
   private readonly habit = new Map<number, number>();
   private caution = 0; // braking needed now to stay behind a car whose path crosses ours, m/s2
   private waiting = 0; // seconds spent standing still
+  // --- Feel for the grip, compared with ideal tires on a dry road ---
+  private planned = 1; // what the plan was made for
+  private tireNow = 1; // the tires: type, heat and wear
+  private wetNow = 1; // the water around here
+  private wetLap = 1; // the water on the whole lap
+  private kind: Compound = 'soft';
+  private readonly holds = new Float64Array(KNOTS + 8); // grip along the path being judged
+  private skillNow: Skill;
+  private lookAgain = 0;
+  /** Asked for by the pit wall: a little more or less than usual. */
+  effort = 1;
 
-  constructor(private readonly ground: TrackGround, skill: Skill, private readonly c: Config, private readonly limit: number,
-    private readonly style: Style, private readonly random: () => number, phase = 0) {
+  constructor(private readonly ground: TrackGround, private readonly skill: Skill, private readonly c: Config, private readonly fullLimit: number,
+    private readonly style: Style, private readonly random: () => number, phase = 0, private readonly wetSkill: Skill | null = null) {
     const t = ground.track;
-    this.plan = makePlan(t, skill, c, limit);
+    this.skillNow = skill;
+    this.limit = fullLimit;
+    this.plan = makePlan(t, skill, c, fullLimit);
     this.n = t.count;
     this.gap = t.gap;
     this.down = (0.5 * c.aero.airDensity * c.aero.downforceArea) / c.car.mass;
     this.drag = (0.5 * c.aero.airDensity * c.aero.dragArea) / c.car.mass;
-    // The learned line may lean over the edge. Everywhere else, stay just inside it.
-    this.left = t.half.map((h, i) => Math.max(h - 0.9, this.plan.side[i]));
-    this.right = t.half.map((h, i) => Math.min(0.9 - h, this.plan.side[i]));
+    [this.left, this.right] = this.edges();
     this.countdown = phase % THINK_EVERY;
+  }
+
+  private limit: number;
+
+  /** The learned line may lean over the edge. Everywhere else, stay just inside it. */
+  private edges(): [Float64Array, Float64Array] {
+    const { half } = this.ground.track;
+    return [half.map((h, i) => Math.max(h - 0.9, this.plan.side[i])), half.map((h, i) => Math.min(0.9 - h, this.plan.side[i]))];
+  }
+
+  /** Notice what the tires and the road are doing, and plan the lap again when that changed enough. */
+  private feel(me: Seen): void {
+    const { c, ground, plan, n } = this;
+    const { tires } = me.car;
+    const { wet } = ground;
+    this.kind = tires?.kind ?? 'soft';
+    this.tireNow = tires ? carGrip(tires, 0, c) : 1;
+    let water = 0;
+    if (wet?.any) {
+      const i = this.sample(me.along);
+      let near = 0;
+      for (let k = 0; k < 4; k++) near += waterGrip(this.kind, wet.at((i + k * 12) % n, me.side), c) / 4;
+      this.wetNow = near;
+      if (this.lookAgain-- <= 0) {
+        this.lookAgain = 24;
+        water = wet.mean((k) => plan.side[k]);
+        this.wetLap = waterGrip(this.kind, water, c);
+        const best = this.wetSkill && water > WET_LINE - (this.skillNow === this.wetSkill ? 0.08 : 0) ? this.wetSkill : this.skill;
+        // Rain makes some drivers more careful than others.
+        this.limit = this.fullLimit * this.effort * (1 - (this.style.rain ?? 0) * Math.min(1, water * 1.6));
+        if (best !== this.skillNow) {
+          this.skillNow = best;
+          this.planned = 0;
+        }
+      }
+    } else {
+      this.wetNow = this.wetLap = 1;
+      this.limit = this.fullLimit * this.effort;
+      if (this.skillNow !== this.skill) { this.skillNow = this.skill; this.planned = 0; }
+    }
+    const now = this.tireNow * this.wetLap * (this.limit / this.fullLimit);
+    if (Math.abs(now / (this.planned || 1e-9) - 1) < 0.012) return;
+    const newLine = this.planned === 0;
+    this.planned = now;
+    const place = plan.side[this.sample(me.along)] + this.offset;
+    this.plan = makePlan(ground.track, this.skillNow, c, this.fullLimit * now);
+    if (newLine) {
+      [this.left, this.right] = this.edges();
+      this.offset = place - this.plan.side[this.sample(me.along)];
+    }
+  }
+
+  /** Grip of these tires around here, before the share this driver dares to use. */
+  private get grip(): number {
+    return this.c.tire.grip * this.tireNow * this.wetNow;
   }
 
   /** Start from wherever the car is standing. */
@@ -134,9 +207,8 @@ export class RacingDriver {
   }
 
   /** Hardest braking (or pushing) the tires have left at this speed and bend, m/s2. */
-  private spare(i: number, v: number, curve: number, share: number, air: number, limit: number): number {
+  private spare(i: number, v: number, curve: number, share: number, air: number, grip: number): number {
     const t = this.ground.track;
-    const grip = this.c.tire.grip * limit;
     const press = Math.max(1, GRAVITY + this.down * air * v * v);
     const side = v * v * curve + GRAVITY * t.tilt[i];
     return Math.sqrt(Math.max(0, (grip * Math.max(this.plan.corner[i], share) * press) ** 2 - side * side)) * share;
@@ -148,7 +220,9 @@ export class RacingDriver {
    * crossing the road when a corner comes knows it has to slow down for both.
    */
   private limits(me: Seen, target: number, air: number, limit: number, out: Float64Array): void {
-    const { plan, n, bent } = this;
+    const { plan, n, bent, holds } = this;
+    const { wet } = this.ground;
+    const dry = this.c.tire.grip * this.tireNow * limit;
     const from = this.sample(me.along);
     const h = KNOT * this.gap;
     const pace = h / Math.max(me.pace, 12); // seconds per knot
@@ -170,15 +244,16 @@ export class RacingDriver {
       const curve = plan.curve[i] + plan.curve[i] ** 2 * d + extra;
       // Off the practiced line it leaves a little in hand.
       const care = 1 - 0.03 * Math.min(1, Math.abs(d) / 1.5);
-      out[k] = Math.sqrt(this.bendSpeed(i, curve, this.c.tire.grip * limit * plan.corner[i] * care, air));
-      if (Math.abs(d) < 0.3 && air > 0.98 && limit <= this.limit) out[k] = Math.min(out[k], plan.cap[i]);
+      holds[k] = wet?.any ? dry * waterGrip(this.kind, wet.at(i, plan.side[i] + d), this.c) : dry;
+      out[k] = Math.sqrt(this.bendSpeed(i, curve, holds[k] * plan.corner[i] * care, air));
+      if (Math.abs(d) < 0.3 && air > 0.98 && limit <= this.limit && !wet?.any) out[k] = Math.min(out[k], plan.cap[i]);
     }
     for (let k = knots; k < KNOTS; k++) out[k] = out[knots - 1];
     for (let k = knots - 2; k >= 0; k--) {
       const i = (from + k * KNOT) % n;
       const next = out[k + 1];
       if (out[k] <= next) continue;
-      const slow = 0.96 * this.spare(i, next, plan.curve[i], plan.brake[i], air, limit) + this.drag * next * next + GRAVITY * this.ground.track.slope[i];
+      const slow = 0.96 * this.spare(i, next, plan.curve[i], plan.brake[i], air, holds[k]) + this.drag * next * next + GRAVITY * this.ground.track.slope[i];
       out[k] = Math.min(out[k], Math.sqrt(next * next + 2 * Math.max(1, slow) * h));
     }
   }
@@ -194,13 +269,13 @@ export class RacingDriver {
     const c = this.c;
     const rear = 1 - c.car.frontWeight;
     const press = GRAVITY * rear + this.down * air * v * v * (1 - c.aero.frontShare);
-    const grip = (0.9 * c.tire.grip * press) / (1 - (c.tire.grip * c.car.cgHeight) / c.car.wheelbase);
+    const grip = (0.9 * this.grip * press) / (1 - (this.grip * c.car.cgHeight) / c.car.wheelbase);
     return Math.min(grip, c.car.maxDriveForce / c.car.mass, c.car.power / c.car.mass / Math.max(v, 1));
   }
 
   /** Braking to count on when judging a gap, m/s2. */
   private brakes(v: number): number {
-    return Math.min(50, 0.75 * this.c.tire.grip * this.limit * (GRAVITY + this.down * v * v));
+    return Math.min(50, 0.75 * this.grip * this.limit * (GRAVITY + this.down * v * v));
   }
 
   /** Fastest speed that still avoids the car ahead if it brakes as hard as it can. */
@@ -279,7 +354,7 @@ export class RacingDriver {
       }
       if (most < v) {
         // Tires that are cornering have less left for braking.
-        const busy = (v * v * plan.curve[i]) / (this.c.tire.grip * this.limit * (GRAVITY + this.down * v * v));
+        const busy = (v * v * plan.curve[i]) / (this.grip * this.limit * (GRAVITY + this.down * v * v));
         v = Math.max(most, v - this.brakes(v) * 1.15 * Math.sqrt(Math.max(0.12, 1 - busy * busy)) * TICK);
       }
       else v = Math.min(most, v + Math.max(0, this.launch(v, air) - this.drag * v * v) * TICK);
@@ -318,7 +393,7 @@ export class RacingDriver {
   /** Sideways push toward an offset, m/s2. Gentle in corners, where the tires are already busy. */
   private swerve(i: number, v: number, offset: number, rate: number, target: number, air: number): number {
     const used = Math.abs(v * v * this.plan.curve[i]);
-    const most = this.c.tire.grip * this.limit * (GRAVITY + this.down * air * v * v);
+    const most = this.grip * this.limit * (GRAVITY + this.down * air * v * v);
     const free = clamp(0.6 * (most - used), 3, 8) * clamp(v / 12, 0.1, 1);
     // Never cross the road faster than it can stop crossing it.
     const pace = clamp(SETTLING * (this.reach(i, target) - offset) * 0.5, -4.5, 4.5);
@@ -332,6 +407,7 @@ export class RacingDriver {
   }
 
   private think(me: Seen, others: readonly Seen[]): void {
+    this.feel(me);
     const { style, plan } = this;
     const t = this.ground.track;
     const length = this.n * this.gap;
@@ -345,7 +421,7 @@ export class RacingDriver {
     const air = me.car.air.down;
     const near: { o: Seen; gap: number }[] = [];
     for (const o of others) {
-      if (o.id === me.id) continue;
+      if (o.id === me.id || o.inPit) continue;
       const gap = lapGap(me.along, o.along, length);
       if (gap > -35 && gap < 30 + me.pace * 1.6 && (gap < 40 || o.pace < me.pace + 3)) near.push({ o, gap: Math.abs(gap) });
     }
@@ -398,7 +474,7 @@ export class RacingDriver {
     }
     this.limits(me, this.target, air, limit, this.cap);
     this.capFrom = me.along;
-    this.onLine = this.target === 0 && air > 0.985 && limit === this.limit;
+    this.onLine = this.target === 0 && air > 0.985 && limit === this.limit && !this.ground.wet?.any;
   }
 
   drive(me: Seen, others: readonly Seen[]): Controls {
@@ -440,7 +516,7 @@ export class RacingDriver {
     const soon = ahead(0.03);
     const since = lapGap(this.capFrom, me.along, n * t.gap);
     const late = this.slipCorner >= 0 && this.slipCorner === this.seenCorner ? 1 + this.slipSize : 1;
-    const loose = car.wheels.filter((w) => w.surface > 1).length / 4; // wheels on grass or gravel
+    const loose = car.wheels.filter((w) => isLoose(w.surface)).length / 4; // wheels on grass or gravel
     const grip = 1 - 0.5 * loose;
     let cap: number;
     let capAccel: number;
@@ -459,12 +535,12 @@ export class RacingDriver {
     const airDrag = this.drag * car.air.drag * speed * speed;
     const hill = GRAVITY * t.slope[index];
     // The tires share one budget. Cornering comes first, the pedals get what is left.
-    const budget = c.tire.grip * Math.max(1, GRAVITY + this.down * car.air.down * speed * speed) * grip;
+    const budget = c.tire.grip * Math.min(car.gripFront, car.gripRear) * Math.max(1, GRAVITY + this.down * car.air.down * speed * speed) * grip;
     const cornering = Math.min(Math.abs(wanted), budget);
     const left = Math.sqrt(budget * budget - cornering * cornering);
     // How hard to press was learned at full speed. Well below that, such as at the start, the rear tires decide.
     const slow = clamp((1 - speed / plan.speed[index]) * 4, 0, 1);
-    const learned = this.spare(index, speed, curve, plan.drive[index], car.air.down, this.limit * grip);
+    const learned = this.spare(index, speed, curve, plan.drive[index], car.air.down, this.grip * this.limit * grip);
     const push = Math.min(this.launch(speed, car.air.down) * grip * (slow > 0 ? Math.min(1, left / budget + 0.05) : 1),
       Math.max(learned, slow * left)) - airDrag - hill;
     if (this.onLine && !loose && Math.abs(speed - plan.speed[soon]) < 1 && late === 1) {
@@ -475,7 +551,7 @@ export class RacingDriver {
     this.waiting = speed < 1.5 ? this.waiting + STEP : speed < 3.5 ? this.waiting : 0;
     const creep = this.waiting > 0.8 ? 3 : 0;
     for (const o of others) {
-      if (o.id === me.id) continue;
+      if (o.id === me.id || o.inPit) continue;
       const gap = lapGap(me.along, o.along, n * t.gap);
       if (gap < 1.5 || gap > 70) continue;
       const apart = Math.abs(o.side + o.drift * 0.25 - (me.side + me.drift * 0.25));
@@ -504,6 +580,6 @@ export class RacingDriver {
     const pedal = pedals(force, speed, c);
     // In a big slide, neither pedal. Just enough throttle to stop the engine dragging the rear tires.
     const balance = pedals(0, speed, c).throttle;
-    return { steer, throttle: feelGas * (calm * pedal.throttle + (1 - calm) * Math.min(1, balance) * (speed > 8 ? 1 : 0)), brake: feelBrake * pedal.brake * (0.25 + 0.75 * calm) * (car.wheels.some((w) => w.surface === ROAD) ? 1 : 0.6) };
+    return { steer, throttle: feelGas * (calm * pedal.throttle + (1 - calm) * Math.min(1, balance) * (speed > 8 ? 1 : 0)), brake: feelBrake * pedal.brake * (0.25 + 0.75 * calm) * (car.wheels.some((w) => w.surface === ROAD || w.surface === PIT) ? 1 : 0.6) };
   }
 }

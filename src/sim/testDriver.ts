@@ -28,7 +28,7 @@ export const circleStart = (circle: Circle, speed: number) => ({
 export function steerForForce(car: CarState, wanted: number, c: Config): number {
   const speed = speedOf(car);
   // Turn the wanted force into a front slip angle by running the grip curve backward.
-  const share = clamp(wanted / cornerLimit(c, speed), -0.999, 0.999);
+  const share = clamp(wanted / cornerLimit(c, speed, car.gripFront), -0.999, 0.999);
   const peaks = Math.abs(share) < 1e-4 ? 0 : (1 - Math.sqrt(1 - share * share)) / share;
   const toFront = c.car.wheelbase * (1 - c.car.frontWeight);
   const cos = Math.cos(car.heading);
@@ -36,7 +36,7 @@ export function steerForForce(car: CarState, wanted: number, c: Config): number 
   const forward = car.vx * cos + car.vy * sin;
   const side = -car.vx * sin + car.vy * cos;
   const travel = Math.atan2(side + car.yawRate * toFront, Math.max(forward, 1));
-  return clamp((travel + peaks * c.tire.peakAngleFront * DEG) / steeringLimit(c, speed), -1, 1);
+  return clamp((travel + peaks * c.tire.peakAngleFront * DEG) / steeringLimit(c, speed, car.gripFront), -1, 1);
 }
 
 /** Steering that follows a circle to the left. */

@@ -79,10 +79,10 @@ describe('racing', () => {
     const race = new Race(ground, c, setup(1, { laps: 2, grid: [{ ...PLAYER, traits: { ...PLAYER.traits, pace: 0, mistakes: 0 } }] }), skill);
     until(race, () => race.over);
     expect(race.incidents).toHaveLength(0);
-    // Within what a bad day costs.
+    // Within what a bad day and real tires cost.
     const practiced = attemptLap(ground, skill, c, { limit: LEVELS[2] }).time!;
     expect(race.racers[0].bestLap! - practiced).toBeGreaterThan(-0.3);
-    expect(race.racers[0].bestLap! - practiced).toBeLessThan(0.8);
+    expect(race.racers[0].bestLap! - practiced).toBeLessThan(2.5);
   });
 
   test('twelve cars race two laps with passes, everyone gets home, and at most one big crash', () => {

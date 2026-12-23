@@ -3,6 +3,8 @@ import type { Config } from '../config';
 import { CURB, ROAD } from '../sim/ground';
 import { LapTimer } from '../sim/lapTimer';
 import { Simulation } from '../sim/simulation';
+import { compoundGrip, freshTires, window } from '../sim/tires';
+import { Wetness } from '../sim/wetness';
 import type { TrackGround } from '../track/ground';
 import { AI_HELP, AiDriver } from './driver';
 import type { Skill } from './line';
@@ -26,6 +28,8 @@ export interface AttemptOptions {
   limit?: number;
   /** Do not count the lap if any wheel touches grass or gravel. Track limits only need one wheel on the road. */
   onRoad?: boolean;
+  /** Practice in the rain: this much water everywhere, 0 to 1, on wet tires that are warm and new. */
+  water?: number;
 }
 
 /** Meters between checkpoints. */
@@ -41,15 +45,22 @@ export const runUp = (ground: TrackGround) => {
 };
 
 export function attemptLap(ground: TrackGround, skill: Skill, c: Config, options: AttemptOptions = {}): Attempt {
-  const { beat, behind = 0.3, shake = 0, limit = 1, onRoad = false } = options;
+  const { beat, behind = 0.3, shake = 0, limit = 1, onRoad = false, water = 0 } = options;
   const { track } = ground;
-  const driver = new AiDriver(ground, skill, c, limit);
+  const driver = new AiDriver(ground, skill, c, limit * (water > 0 ? compoundGrip('wet', water, c) : 1));
   const from = runUp(ground);
   const start = driver.startAt(from);
   start.x += shake * 0.35 * -Math.sin(start.heading);
   start.y += shake * 0.35 * Math.cos(start.heading);
   start.speed! -= Math.abs(shake) * 0.5;
+  ground.wet = null;
+  if (water > 0) {
+    ground.wet = new Wetness(track);
+    ground.wet.fill(water);
+  }
   const sim = new Simulation(c, start, AI_HELP, ground);
+  const tires = water > 0 ? (sim.car.tires = freshTires('wet', c)) : null;
+  const best = window('wet', c)[0] + 10;
   const timer = new LapTimer(track.length, track.sectorEnds);
   timer.begin(from * track.gap);
   const splits: number[] = [];
@@ -57,6 +68,8 @@ export function attemptLap(ground: TrackGround, skill: Skill, c: Config, options
   for (let n = 0; n < 120 * 200; n++) {
     const controls = driver.drive(sim.car);
     if (shake) controls.steer += 0.025 * shake * Math.sin(n * 0.031) * Math.sin(n * 0.0047 + shake);
+    // Practice is about the road, so the tires stay at their best.
+    if (tires) { tires.heat.fill(best); tires.wear.fill(0); }
     sim.stepWith(controls);
     const { car } = sim;
     const { along } = ground.locate(car.x, car.y, car.place);

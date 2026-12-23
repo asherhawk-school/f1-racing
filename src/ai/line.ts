@@ -103,8 +103,13 @@ export interface Plan {
   drive: Float64Array;
 }
 
-/** limit: how close to its own limit the driver goes. 1 is everything it has learned, less is easier. */
-export function makePlan(track: Track, skill: Skill, c: Config, limit = 1): Plan {
+type Shape = Pick<Plan, 'side' | 'heading' | 'curve' | 'corner' | 'brake' | 'drive'> & { track: Track; length: Float64Array };
+const shapes = new WeakMap<Skill, Shape>();
+
+/** Everything about a line that does not depend on how much grip there is. Kept, since tires change all the time. */
+function shapeOf(track: Track, skill: Skill): Shape {
+  const known = shapes.get(skill);
+  if (known?.track === track) return known;
   const n = track.count;
   const side = spread(skill.line, n);
   const corner = spread(skill.corner, n);
@@ -131,7 +136,15 @@ export function makePlan(track: Track, skill: Skill, c: Config, limit = 1): Plan
     const b = (i + 2) % n;
     curve[i] = wrapAngle(heading[b] - heading[a]) / (length[a] + length[(a + 1) % n] + length[i] + length[(i + 1) % n]);
   }
+  const shape = { track, side, heading, curve, corner, brake, drive, length };
+  shapes.set(skill, shape);
+  return shape;
+}
 
+/** limit: how close to its own limit the driver goes. 1 is everything it has learned, less is easier. */
+export function makePlan(track: Track, skill: Skill, c: Config, limit = 1): Plan {
+  const n = track.count;
+  const { side, heading, curve, corner, brake, drive, length } = shapeOf(track, skill);
   const m = c.car.mass;
   const down = (0.5 * c.aero.airDensity * c.aero.downforceArea) / m;
   const drag = (0.5 * c.aero.airDensity * c.aero.dragArea) / m;

@@ -2,9 +2,10 @@
 import type { Skill } from '../ai/line';
 import type { Config } from '../config';
 import { randomFrom } from '../track/forest';
+import type { Compound } from '../sim/tires';
 import type { TrackGround } from '../track/ground';
 import { FIELD, PLAYER, type Entrant } from './entrants';
-import { Race } from './race';
+import { Race, type RaceSetup } from './race';
 
 export interface Report {
   seed: number;
@@ -13,7 +14,7 @@ export interface Report {
   limit: number;
   winner: string;
   /** Finishing order against starting order. */
-  results: { code: string; grid: number; finish: number; time: number | null; best: number | null; rescues: number }[];
+  results: { code: string; grid: number; finish: number; time: number | null; best: number | null; rescues: number; stops: { lap: number; from: Compound; to: Compound; stood: number }[]; start: Compound; penalty: number }[];
   bigCrashes: { time: number; along: number; who: string[]; kind: string; speed: number }[];
   touches: number;
   /** Changes of order that still stood three seconds later, not counting the first ten seconds. */
@@ -35,8 +36,8 @@ export function shuffledGrid(cars: number, seed: number): Entrant[] {
   return grid;
 }
 
-export function runRace(ground: TrackGround, skill: Skill, c: Config, o: { cars: number; laps: number; limit: number; seed: number }): Report {
-  const race = new Race(ground, c, { laps: o.laps, limit: o.limit, seed: o.seed, grid: shuffledGrid(o.cars, o.seed) }, skill);
+export function runRace(ground: TrackGround, skill: Skill, c: Config, o: { cars: number; laps: number; limit: number; seed: number } & Pick<Partial<RaceSetup>, 'weather' | 'wetSkill'>): Report {
+  const race = new Race(ground, c, { laps: o.laps, limit: o.limit, seed: o.seed, weather: o.weather, wetSkill: o.wetSkill, grid: shuffledGrid(o.cars, o.seed) }, skill);
   const { racers } = race;
   const codes = racers.map((r) => r.entrant.code);
   const byLap: string[][] = [];
@@ -66,7 +67,8 @@ export function runRace(ground: TrackGround, skill: Skill, c: Config, o: { cars:
   }
   return {
     seed: o.seed, cars: o.cars, laps: o.laps, limit: o.limit, winner: race.order[0].entrant.code,
-    results: race.order.map((r) => ({ code: r.entrant.code, grid: r.gridSlot + 1, finish: r.position, time: r.finish, best: r.bestLap, rescues: r.rescues })),
+    results: race.order.map((r) => ({ code: r.entrant.code, grid: r.gridSlot + 1, finish: r.position, time: r.result, best: r.bestLap, rescues: r.rescues,
+      stops: r.stops.map(({ lap, from, to, stood }) => ({ lap, from, to, stood })), start: r.stops[0]?.from ?? r.car.tires!.kind, penalty: r.penalty })),
     bigCrashes: race.bigCrashes.map((i) => ({ time: i.time, along: i.along, who: [...i.who].map((k) => codes[k]), kind: i.kind, speed: i.speed })),
     touches: race.incidents.length, passes, latePasses, byLap,
   };

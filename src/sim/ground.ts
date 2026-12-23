@@ -34,6 +34,11 @@ export interface GroundPoint {
   /** Direction pointing away from that wall. */
   wallX: number;
   wallY: number;
+  /** Water on it: 0 is dry, 1 is flooded. */
+  water: number;
+  /** How hard this place is on tires. */
+  rough: number;
+  warm: number;
   /** Where on the track this is. Pass it back next time to find the spot quickly. */
   place: number;
 }
@@ -43,15 +48,15 @@ export interface Ground {
 }
 
 export const newPoint = (): GroundPoint => ({
-  height: 0, slopeX: 0, slopeY: 0, kind: ROAD, grip: 1, drag: 0, ripple: 1, gap: Infinity, wallX: 0, wallY: 0, place: 0,
+  height: 0, slopeX: 0, slopeY: 0, kind: ROAD, grip: 1, drag: 0, ripple: 1, gap: Infinity, wallX: 0, wallY: 0, water: 0, rough: 1, warm: 1, place: 0,
 });
 
 /** Endless flat tarmac. */
 export const FLAT: Ground = {
   sample(_x, _y, _place, _c, out) {
-    out.height = out.slopeX = out.slopeY = out.drag = out.wallX = out.wallY = out.place = 0;
+    out.height = out.slopeX = out.slopeY = out.drag = out.wallX = out.wallY = out.water = out.place = 0;
     out.kind = ROAD;
-    out.grip = out.ripple = 1;
+    out.grip = out.ripple = out.rough = out.warm = 1;
     out.gap = Infinity;
   },
 };

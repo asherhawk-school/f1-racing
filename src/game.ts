@@ -20,7 +20,7 @@ import { clamp, lerp, wrapAngle } from './sim/math';
 import { Simulation, type Start } from './sim/simulation';
 import { buildTrack } from './track/build';
 import { TrackGround } from './track/ground';
-import { pinewood } from './tracks/pinewood';
+import { go, readRoute } from './route';
 import { DevMenu, loadConfig } from './ui/devMenu';
 import { LiveGraphs } from './ui/graphs';
 import { Hud } from './ui/hud';
@@ -40,10 +40,11 @@ function loadHelp(): Partial<Help> {
   }
 }
 
-const onPad = location.hash === '#pad';
-const racing = location.hash === '#race';
+const route = readRoute(location.hash);
+const onPad = route.screen === 'pad';
+const racing = route.screen === 'race';
 const config = loadConfig();
-const ground = onPad ? null : new TrackGround(buildTrack(pinewood));
+const ground = onPad ? null : new TrackGround(buildTrack(route.track));
 const sim = new Simulation(config, { x: 0, y: 0, heading: 0 }, loadHelp(), ground ?? FLAT);
 const clock = new FixedClock();
 const keys = new KeyTimeline();
@@ -61,7 +62,7 @@ const sounds = new GroundSounds();
 const hud = new Hud(ui, onPad
   ? [['R', 'Back to start'], ['L', 'Go to Pinewood']]
   : racing
-    ? [['R', 'Back on the road'], ['Enter', 'New race'], ['N', 'Back to hot laps']]
+    ? [['B', 'Pit stop'], ['X', 'Choose tires'], ['R', 'Back on the road'], ['Enter', 'New race'], ['N', 'Back to hot laps']]
     : [['R', 'Back on the road'], ['Enter', 'New lap'], ['N', 'Race the AI'], ['V', 'Watch the AI learn'], ['L', 'Go to the test pad']]);
 const graphs = new LiveGraphs(ui);
 
@@ -128,9 +129,7 @@ function changeHelp(change: () => void): void {
   localStorage.setItem(HELP_KEY, JSON.stringify(sim.help));
 }
 
-const goTo = (place: string) => { location.hash = place; location.reload(); };
-
-const commands: Record<PadButton | 'graphs' | 'menu' | 'sound' | 'keys' | 'place' | 'learn' | 'race', () => void> = {
+const commands: Record<PadButton | 'graphs' | 'menu' | 'sound' | 'keys' | 'place' | 'learn' | 'race' | 'box' | 'tires', () => void> = {
   reset: () => { if (!paused) session.reset(); },
   restart: () => { setPaused(false); session.restart(); },
   pause: () => setPaused(!paused),
@@ -141,13 +140,16 @@ const commands: Record<PadButton | 'graphs' | 'menu' | 'sound' | 'keys' | 'place
   menu: () => menu.toggle(),
   sound: () => { sounds.muted = !sounds.muted; hud.toast(sounds.muted ? 'Sound off' : 'Sound on', '', 1); },
   keys: () => hud.toggleKeys(),
-  learn: () => { if (!onPad && !racing) goTo('learn'); },
-  race: () => { if (!onPad) goTo(racing ? '' : 'race'); },
-  place: () => { if (!racing) goTo(onPad ? '' : 'pad'); },
+  learn: () => { if (!onPad && !racing) go('learn', route.track.id); },
+  race: () => { if (!onPad) go(racing ? 'laps' : 'race', route.track.id); },
+  box: () => session.box?.(),
+  tires: () => session.nextTires?.(),
+  place: () => { if (!racing) go(onPad ? 'laps' : 'pad'); },
 };
 const KEY_COMMANDS: Record<string, keyof typeof commands> = {
   KeyR: 'reset', Enter: 'restart', KeyP: 'pause', Escape: 'pause', Digit1: 'traction', Digit2: 'brakes', Digit3: 'slide',
   KeyG: 'graphs', KeyT: 'menu', KeyM: 'sound', KeyH: 'keys', KeyL: 'place', KeyV: 'learn', KeyN: 'race',
+  KeyB: 'box', KeyX: 'tires',
 };
 
 const typing = (e: Event) => e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox';

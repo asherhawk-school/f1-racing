@@ -18,6 +18,8 @@ export interface Traits {
   space: number;
   /** Chance of braking late at a corner. */
   mistakes: number;
+  /** Confidence lost in the rain, as a share of grip. */
+  rain: number;
 }
 
 export interface Entrant {
@@ -39,11 +41,11 @@ const TEAMS = {
 } satisfies Record<string, Team>;
 
 const STYLES = {
-  attacker: { attack: 1, defend: 0.5, space: 0.45, mistakes: 0.02 },
-  careful: { attack: 0.35, defend: 0.3, space: 0.8, mistakes: 0.004 },
-  rain: { attack: 0.55, defend: 0.5, space: 0.6, mistakes: 0.012 },
-  defender: { attack: 0.4, defend: 1, space: 0.5, mistakes: 0.01 },
-  wild: { attack: 0.9, defend: 0.6, space: 0.45, mistakes: 0.05 },
+  attacker: { attack: 1, defend: 0.5, space: 0.45, mistakes: 0.02, rain: 0.035 },
+  careful: { attack: 0.35, defend: 0.3, space: 0.8, mistakes: 0.004, rain: 0.03 },
+  rain: { attack: 0.55, defend: 0.5, space: 0.6, mistakes: 0.012, rain: 0 },
+  defender: { attack: 0.4, defend: 1, space: 0.5, mistakes: 0.01, rain: 0.03 },
+  wild: { attack: 0.9, defend: 0.6, space: 0.45, mistakes: 0.05, rain: 0.045 },
 };
 const STYLE_NAMES = { attacker: 'Attacker', careful: 'Careful', rain: 'Rain expert', defender: 'Defender', wild: 'Wild card' };
 

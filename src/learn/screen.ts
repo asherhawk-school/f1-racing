@@ -11,18 +11,19 @@ import { FixedClock } from '../sim/clock';
 import { KMH, clamp } from '../sim/math';
 import { buildTrack } from '../track/build';
 import { TrackGround } from '../track/ground';
-import { pinewood } from '../tracks/pinewood';
+import { go, readRoute } from '../route';
 import { TrackMap, lapText } from '../ui/timing';
 import { LearningCurve } from './curve';
 import { Racer } from './racer';
 
 const config = defaultConfig(); // the numbers it practiced with, whatever the sliders say
-const track = buildTrack(pinewood);
+const route = readRoute(location.hash);
+const track = buildTrack(route.track);
 const ground = new TrackGround(track);
 const learned = learnedFor(track);
 const ui = document.querySelector<HTMLElement>('#ui')!;
 
-const leave = () => { location.hash = ''; location.reload(); };
+const leave = () => go('laps', route.track.id);
 window.addEventListener('keydown', (e) => { if (e.code === 'Escape' || e.code === 'KeyV') leave(); });
 
 function element(className: string, parent: HTMLElement, text = '', tag = 'div'): HTMLElement {

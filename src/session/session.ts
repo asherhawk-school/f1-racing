@@ -33,5 +33,9 @@ export interface Session {
   takeOver(): void;
   reset(): void;
   restart(): void;
+  /** Ask for a pit stop, or call it off. */
+  box?(): void;
+  /** Pick other tires for the next stop. */
+  nextTires?(): void;
   numbersChanged(): void;
 }

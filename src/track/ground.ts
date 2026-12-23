@@ -2,6 +2,7 @@
 import type { Config } from '../config';
 import { CURB, GRASS, GRAVEL, PAVING, PIT, ROAD, SAND, type Ground, type GroundPoint } from '../sim/ground';
 import { clamp, wrapAngle } from '../sim/math';
+import type { Wetness } from '../sim/wetness';
 import { TILT_FADE, type Track } from './build';
 
 export interface TrackSpot {
@@ -22,6 +23,9 @@ export function tiltReach(side: number, half: number): number {
 const tiltLeft = (side: number, half: number) => clamp(1 - (Math.abs(side) - half) / TILT_FADE, 0, 1);
 
 export class TrackGround implements Ground {
+  /** Water on the road, or null for a dry day. */
+  wet: Wetness | null = null;
+
   constructor(readonly track: Track) {}
 
   /** Closest sample to any point. Slow, so only for placing cars. */
@@ -96,6 +100,9 @@ export class TrackGround implements Ground {
     const surface = c.surface;
     const pitAt = s === t.pit.side && off > half ? this.inPits(i) : -1;
     out.ripple = 1;
+    out.rough = t.rough;
+    out.warm = t.warm;
+    out.water = this.wet ? this.wet.at(i + part, side) : 0;
     if (off <= half) {
       out.kind = ROAD;
       out.grip = 1;

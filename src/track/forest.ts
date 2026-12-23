@@ -75,9 +75,10 @@ export class Land {
       const side = -(x - t.x[at]) * Math.sin(t.heading[at]) + (y - t.y[at]) * Math.cos(t.heading[at]) >= 0 ? 0 : 1;
       clear = Math.sqrt(bestFine) - t.wall[side][at];
     }
+    const roll = { forest: 1, city: 0.12, desert: 0.42 }[t.theme];
     const wild = 16 * Math.sin(x / 97 + 1.3) * Math.cos(y / 83) + 9 * Math.sin(x / 41 + y / 57) + 3 * Math.sin(x / 17 - y / 23);
     const away = smooth(clamp((clear - 4) / 130, 0, 1));
-    return { height: sum / weight + away * (wild + 12), clear };
+    return { height: sum / weight + away * roll * (wild + 12), clear };
   }
 }
 
@@ -97,7 +98,7 @@ export function landGrid(land: Land, cell: number): { nx: number; ny: number; he
 }
 
 /** Dense near the track, where they are seen, and thinner behind. */
-export function plantTrees(land: Land, seed: number, keepClear: (x: number, y: number) => boolean = () => false): Tree[] {
+export function plantTrees(land: Land, seed: number, keepClear: (x: number, y: number) => boolean = () => false, density = 1): Tree[] {
   const random = randomFrom(seed);
   const trees: Tree[] = [];
   const grid = 6.2;
@@ -111,7 +112,7 @@ export function plantTrees(land: Land, seed: number, keepClear: (x: number, y: n
       const tone = random();
       const { height, clear } = land.at(x, y);
       if (clear < 4.5 || keepClear(x, y)) continue;
-      const wanted = clear < 28 ? 0.72 : clear < 80 ? 0.42 : 0.2;
+      const wanted = (clear < 28 ? 0.72 : clear < 80 ? 0.42 : 0.2) * density;
       // Natural clearings.
       const open = Math.sin(x / 61 + seed) * Math.sin(y / 47 - seed) > 0.72;
       if (chance > (open ? wanted * 0.12 : wanted)) continue;

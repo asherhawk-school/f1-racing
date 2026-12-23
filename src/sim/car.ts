@@ -13,9 +13,10 @@
  * press it into the road and crests make it light.
  */
 import { GRAVITY, STEP, SUBSTEPS, type Config } from '../config';
-import { FLAT, ROAD, newPoint, type Ground, type SurfaceKind } from './ground';
+import { FLAT, PIT, ROAD, newPoint, type Ground, type SurfaceKind } from './ground';
 import { DEG, approach, clamp } from './math';
 import { gripCurve, gripPerSlip } from './tire';
+import { tireGrip, useTires, waterGrip, type Tires } from './tires';
 
 export const FL = 0;
 export const FR = 1;
@@ -52,6 +53,7 @@ export interface Wheel {
   forceSide: number; // N, across the wheel, positive left
   gripUsed: number; // force made divided by the most this tire could make right now, 0 to 1
   surface: SurfaceKind; // what the tire is on
+  water: number; // how wet it is there, 0 to 1
 }
 
 export interface CarState {
@@ -75,6 +77,11 @@ export interface CarState {
   impact: number; // speed into a wall during the last step, m/s. 0 = no contact.
   bump: number; // closing speed against another car during the last step, m/s. 0 = no contact.
   air: Air;
+  /** The set of tires on the car, or null for tires that are always at their best. */
+  tires: Tires | null;
+  /** Grip of the front and rear tires right now from their type, heat, wear and the water, compared with ideal. */
+  gripFront: number;
+  gripRear: number;
 }
 
 /** The air this car is driving through. All 1 when nobody is ahead. */
@@ -88,12 +95,14 @@ export interface Air {
 export const BODY = { front: 2.75, rear: 2.35, half: 0.95 };
 
 const newWheel = (): Wheel => ({
-  spin: 0, load: 0, slip: 0, slipLong: 0, slipSide: 0, forceLong: 0, forceSide: 0, gripUsed: 0, surface: ROAD,
+  spin: 0, load: 0, slip: 0, slipLong: 0, slipSide: 0, forceLong: 0, forceSide: 0, gripUsed: 0, surface: ROAD, water: 0,
 });
 
 // Scratch space, so a step creates no garbage. Always filled before it is read.
 const here = newPoint();
 const under = [newPoint(), newPoint(), newPoint(), newPoint()] as const;
+const hold = new Float64Array(4); // share of ideal grip each tire has
+const rub = new Float64Array(4); // power each tire turns into heat by sliding, W
 
 export function createCar(c: Config, x = 0, y = 0, heading = 0, speed = 0, ground: Ground = FLAT, place = 0): CarState {
   ground.sample(x, y, place, c, here);
@@ -107,6 +116,7 @@ export function createCar(c: Config, x = 0, y = 0, heading = 0, speed = 0, groun
     brakeHelpActive: false,
     z: here.height, slopeX: here.slopeX, slopeY: here.slopeY, heave: 0, place: here.place, impact: 0, bump: 0,
     air: { drag: 1, down: 1, front: 1 },
+    tires: null, gripFront: 1, gripRear: 1,
   };
   for (const w of car.wheels) w.spin = speed / c.tire.radius;
   updateLoads(car, c, speed);
@@ -128,18 +138,18 @@ export function slideAngle(car: CarState): number {
 /** Downforce in newtons per (m/s)^2 of forward speed. */
 const downforcePer = (c: Config) => 0.5 * c.aero.airDensity * c.aero.downforceArea;
 
-/** Hardest cornering the tires could give at this speed, m/s2. */
-export const cornerLimit = (c: Config, speed: number) =>
-  c.tire.grip * (GRAVITY + (downforcePer(c) * speed * speed) / c.car.mass);
+/** Hardest cornering the tires could give at this speed, m/s2. `hold` is the share of their ideal grip they have now. */
+export const cornerLimit = (c: Config, speed: number, hold = 1) =>
+  c.tire.grip * hold * (GRAVITY + (downforcePer(c) * speed * speed) / c.car.mass);
 
 /**
  * Steering angle at full input. Just enough to make the tightest corner the
  * tires can manage, plus the slip angle they need to do it, so holding full
  * steering at speed uses the front tires fully instead of scrubbing them.
  */
-export function steeringLimit(c: Config, speed: number): number {
+export function steeringLimit(c: Config, speed: number, hold = 1): number {
   const v2 = Math.max(speed * speed, 1);
-  const forCorner = Math.atan((c.car.wheelbase * cornerLimit(c, speed)) / v2);
+  const forCorner = Math.atan((c.car.wheelbase * cornerLimit(c, speed, hold)) / v2);
   return Math.min(c.steering.maxAngle * DEG, forCorner + c.tire.peakAngleFront * c.steering.slipReach * DEG);
 }
 
@@ -184,6 +194,7 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config, g
   car.tractionActive = false;
   car.brakeHelpActive = false;
   readGround(car, c, ground, toFront, toRear, halfTrack);
+  feelTires(car, c);
 
   for (let sub = 0; sub < SUBSTEPS; sub++) {
     const cos = Math.cos(car.heading);
@@ -193,7 +204,7 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config, g
     const speed = Math.hypot(vForward, vSide);
 
     // --- Steering ---
-    let target = steer * steeringLimit(c, speed);
+    let target = steer * steeringLimit(c, speed, car.gripFront);
     if (help.slide && vForward > 4) {
       // When the rear steps out, the front wheels of a real car swing toward the
       // direction of travel by themselves. This does the same, and eases off any
@@ -244,7 +255,7 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config, g
         ? (car.wheels[FL].load + car.wheels[FR].load) / 2
         : (car.wheels[RL].load + car.wheels[RR].load) / 2;
       const uneven = axleMean > 1 ? w.load / axleMean - 1 : 0;
-      const maxForce = c.tire.grip * under[i].grip * under[i].ripple * (1 - loadSensitivity * uneven) * w.load;
+      const maxForce = c.tire.grip * hold[i] * under[i].grip * under[i].ripple * (1 - loadSensitivity * uneven) * w.load;
 
       // Torques on the wheel.
       let driveTorque = 0;
@@ -305,6 +316,7 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config, g
       w.slipSide = slipSide;
       w.forceLong = fl;
       w.forceSide = fs;
+      rub[i] = (Math.abs(fl * slipLong) * peakSlip + Math.abs(fs * slipSide) * (isFront ? peakFront : peakRear)) * ref;
       w.gripUsed = w.load > 1 ? gripCurve(slip, slideGrip, falloff) : 0;
 
       // Grass and gravel drag on the tire whichever way it is moving.
@@ -335,6 +347,7 @@ export function stepCar(car: CarState, input: Controls, help: Help, c: Config, g
     car.y += car.vy * dt;
     car.heading += car.yawRate * dt;
   }
+  if (car.tires) useTires(car.tires, rub, loadOn(car), waterUnder, speedOf(car), here.rough, here.warm, c, STEP);
   car.bump = 0;
   hitWalls(car, c, ground);
 }
@@ -356,7 +369,22 @@ function readGround(car: CarState, c: Config, ground: Ground, toFront: number, t
     const py = i === FL || i === RL ? halfTrack : -halfTrack;
     ground.sample(car.x + px * cos - py * sin, car.y + px * sin + py * cos, car.place, c, under[i]);
     car.wheels[i].surface = under[i].kind;
+    car.wheels[i].water = under[i].water;
   }
+}
+
+const waterUnder = (i: number) => under[i].water;
+const loadOn = (car: CarState) => (i: number) => car.wheels[i].load;
+
+/** How much of its ideal grip each tire has at this moment. */
+function feelTires(car: CarState, c: Config): void {
+  for (const i of WHEELS) {
+    const { water, kind } = under[i];
+    hold[i] = car.tires ? tireGrip(car.tires, i, water, c) : waterGrip('soft', water, c);
+    if (water > 0 && kind !== ROAD && kind !== PIT) hold[i] *= 1 - c.rubber.edgeWater * Math.min(1, water * 2);
+  }
+  car.gripFront = (hold[FL] + hold[FR]) / 2;
+  car.gripRear = (hold[RL] + hold[RR]) / 2;
 }
 
 /** Bounce the corners of the car off walls. Nothing breaks, but it costs speed. */

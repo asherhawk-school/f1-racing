@@ -5,6 +5,9 @@ import { CURB_WIDTH, type Track } from '../track/build';
 import { Land, landGrid, plantTrees, randomFrom, type Tree } from '../track/forest';
 import { tiltReach } from '../track/ground';
 import { tarmacTexture } from './pad';
+import { PitBuildings } from './pits';
+import { GROUNDS, LOOKS, barrierTexture, buildMesas, buildSea, buildTown, bush, cactus, meshTexture, placeBuildings, rock, type Block } from './scenery';
+import { WaterMap } from './weather';
 import { World, canvas, pictureOf } from './world';
 
 /** The grandstand: samples past the line, length, depth, and distance behind the wall. */
@@ -19,7 +22,7 @@ class ShadeMap {
   private readonly h: number;
   readonly box: THREE.Vector4;
 
-  constructor(private readonly land: Land, trees: Tree[], sun: THREE.Vector3) {
+  constructor(private readonly land: Land, trees: Tree[], blocks: Block[], sun: THREE.Vector3) {
     const b = land.bounds;
     const wide = b.x1 - b.x0;
     const tall = b.y1 - b.y0;
@@ -51,6 +54,31 @@ class ShadeMap {
         g.fill();
       }
     }
+    // Buildings: the footprint, dragged away from the sun as far as its roof throws it.
+    for (const b2 of blocks) {
+      const px = (b2.x - b.x0) * scale;
+      const py = (b.y1 - b2.y) * scale;
+      const cos = Math.cos(b2.turn);
+      const sin = Math.sin(b2.turn);
+      const feet = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => {
+        const a = (u * b2.long * scale) / 2;
+        const d = (v * b2.deep * scale) / 2;
+        return [px + cos * a - sin * d, py - (sin * a + cos * d)];
+      });
+      const far = b2.tall * reach * scale;
+      g.beginPath();
+      for (let k = 0; k < 4; k++) {
+        const [ax, ay] = feet[k];
+        const [cx, cy] = feet[(k + 1) % 4];
+        // Every side of the shadow is drawn the same way round, so overlaps do not cancel out.
+        const quad = [[ax, ay], [cx, cy], [cx + dx * far, cy + dy * far], [ax + dx * far, ay + dy * far]];
+        const area = quad.reduce((sum, [x, y], j) => sum + x * quad[(j + 1) % 4][1] - quad[(j + 1) % 4][0] * y, 0);
+        if (area < 0) quad.reverse();
+        quad.forEach(([x, y], j) => (j ? g.lineTo(x, y) : g.moveTo(x, y)));
+        g.closePath();
+      }
+      g.fill('nonzero');
+    }
     this.data = new Uint8ClampedArray(this.w * this.h);
     const rgba = g.getImageData(0, 0, this.w, this.h).data;
     for (let i = 0; i < this.data.length; i++) this.data[i] = rgba[i * 4];
@@ -75,8 +103,9 @@ class ShadeMap {
 }
 
 /** Adds tree shadows, and soft large patches, to a ground material. */
-function shaded<M extends THREE.Material>(material: M, shade: ShadeMap, patchy = 0): M {
+function shaded<M extends THREE.Material>(material: M, shade: ShadeMap, patchy = 0, water: WaterMap | null = null): M {
   material.onBeforeCompile = (shader) => {
+    const finish = () => water?.apply(shader);
     shader.uniforms.shadeMap = { value: shade.texture };
     shader.uniforms.shadeBox = { value: shade.box };
     shader.vertexShader = shader.vertexShader
@@ -95,8 +124,9 @@ function shaded<M extends THREE.Material>(material: M, shade: ShadeMap, patchy =
         outgoingLight *= mix(vec3(0.34, 0.40, 0.50), vec3(1.0), sunlit);
         ${patchy > 0 ? `outgoingLight *= 1.0 + ${patchy.toFixed(2)} * (gNoise(vGround / 23.0) + 0.6 * gNoise(vGround / 5.0) - 0.8);` : ''}
         #include <opaque_fragment>`);
+    finish();
   };
-  material.customProgramCacheKey = () => `shaded-${patchy}`;
+  material.customProgramCacheKey = () => `shaded-${patchy}-${water ? 'wet' : ''}`;
   return material;
 }
 
@@ -274,32 +304,64 @@ export class TrackWorld extends World {
   private readonly forest: { near: THREE.InstancedMesh; far: THREE.InstancedMesh; ball: THREE.Sphere }[] = [];
   private readonly pieces: { mesh: THREE.Mesh; ball: THREE.Sphere; reach: number }[] = [];
 
+  readonly water = new WaterMap();
+  readonly pits: PitBuildings;
+  /** The grandstand goes opposite the pits. */
+  private readonly standSide: 0 | 1;
+
   constructor(renderer: THREE.WebGLRenderer, private readonly track: Track, brakingFor: number[]) {
-    super(renderer, {
-      sun: new THREE.Vector3(-0.66, 0.4, 0.5).normalize(),
-      haze: 0xc6d0cc, hazeFrom: 160, hazeTo: 1500,
-      hills: [
-        { r: 3000, base: 160, tall: 330, color: 0xa2b3b8, seed: 5 },
-        { r: 2700, base: 90, tall: 210, color: 0x7f9690, seed: 9 },
-      ],
-    });
+    const look = LOOKS[track.theme];
+    super(renderer, { ...look, sun: new THREE.Vector3(...look.sun).normalize() });
     const land = new Land(track);
+    const { pit } = track;
+    this.standSide = pit.side === 0 ? 1 : 0;
+    const out = this.standSide === 0 ? 1 : -1;
     const s = track.count + STAND.at;
     const cos = Math.cos(track.heading[s]);
     const sin = Math.sin(track.heading[s]);
-    const trees = plantTrees(land, track.seed, (x, y) => {
+    const boxes = pit.boxes;
+    const middle = boxes[Math.floor(boxes.length / 2)];
+    const long = ((boxes[boxes.length - 1] - boxes[0] + track.count) % track.count) * track.gap;
+    const taken = (x: number, y: number) => {
       const along = (x - track.x[s]) * cos + (y - track.y[s]) * sin;
-      const side = -(x - track.x[s]) * sin + (y - track.y[s]) * cos;
-      return Math.abs(along) < STAND.long / 2 + 5 && side > 0 && side < track.wall[0][s] + STAND.behind + STAND.deep + 4;
-    });
-    this.shade = new ShadeMap(land, trees, this.look.sun);
-    this.buildLand(land);
+      const side = (-(x - track.x[s]) * sin + (y - track.y[s]) * cos) * out;
+      if (Math.abs(along) < STAND.long / 2 + 5 && side > 0 && side < track.wall[this.standSide][s] + STAND.behind + STAND.deep + 4) return true;
+      // The garages.
+      const h = track.heading[middle];
+      const u = (x - track.x[middle]) * Math.cos(h) + (y - track.y[middle]) * Math.sin(h);
+      const v = (-(x - track.x[middle]) * Math.sin(h) + (y - track.y[middle]) * Math.cos(h)) * pit.sign;
+      return Math.abs(u) < long / 2 + 14 && v > 0 && v < pit.outer + 14;
+    };
+    const trees = track.theme === 'forest' ? plantTrees(land, track.seed, taken) : track.theme === 'desert' ? plantTrees(land, track.seed, taken, 0.085) : [];
+    // Street tracks have the sea on the low side of the start straight.
+    const sea = track.theme === 'city' ? Math.min(...track.y) - 42 : null;
+    const blocks = track.theme === 'city' ? placeBuildings(track, land, (x, y) => taken(x, y) || y < sea! + 10) : [];
+    this.shade = new ShadeMap(land, track.theme === 'forest' ? trees : [], blocks, this.look.sun);
+    this.buildLand(land, sea);
     this.buildRoad();
+    this.buildPitLane();
     this.buildWalls();
-    this.buildTrees(trees);
+    if (track.theme === 'forest') {
+      const tint = (t: Tree) => new THREE.Color().setHSL(0.27 + 0.06 * t.tone, 0.1, 0.72 + 0.3 * ((t.tone * 7) % 1));
+      this.scatter(trees, treeGeometry(), farTreeGeometry(), (t) => [t.height * (0.9 + 0.25 * t.tone), t.height], tint);
+    } else if (track.theme === 'desert') {
+      const kinds: [number, number, THREE.BufferGeometry, (t: Tree) => [number, number]][] = [
+        [0, 0.4, rock(1), (t) => [1 + t.height * 0.22, 0.8 + t.height * 0.16]], [0.4, 0.75, bush(), (t) => [0.7 + t.height * 0.08, 0.6 + t.height * 0.07]],
+        [0.75, 1, cactus(), (t) => [t.height * 0.34, t.height * 0.34]],
+      ];
+      for (const [from, to, shape, size] of kinds) this.scatter(trees.filter((t) => t.tone >= from && t.tone < to), shape, shape, size, (t) => new THREE.Color().setScalar(0.85 + 0.3 * ((t.tone * 13) % 1)));
+      this.scene.add(...buildMesas(track, land));
+    } else {
+      this.scene.add(buildTown(blocks), buildSea(track, sea!));
+    }
     this.buildStartLine();
     this.buildBrakeBoards(brakingFor);
     this.buildSigns();
+    this.pits = new PitBuildings(track, (i, side, lift = 0) => {
+      const h = track.heading[i];
+      return new THREE.Vector3(track.x[i] - Math.sin(h) * side, track.z[i] + track.tilt[i] * tiltReach(side, track.half[i]) + lift, -(track.y[i] + Math.cos(h) * side));
+    });
+    this.scene.add(this.pits.root);
   }
 
   override sunAt(x: number, y: number): number {
@@ -332,11 +394,16 @@ export class TrackWorld extends World {
     }
   }
 
-  private buildLand(land: Land): void {
+  private buildLand(land: Land, sea: number | null): void {
     const { x0, y0 } = land.bounds;
     const cell = 7;
     const { nx, ny, heights } = landGrid(land, cell);
-    const material = shaded(new THREE.MeshLambertMaterial({ map: grassTexture([78, 92, 48], 46) }), this.shade, 0.5);
+    if (sea !== null) {
+      // The quay drops into the water.
+      for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) if (y0 + j * cell < sea) heights[j * (nx + 1) + i] = -9;
+    }
+    const { land: tone, grain } = GROUNDS[this.track.theme];
+    const material = shaded(new THREE.MeshLambertMaterial({ map: grassTexture(tone, grain) }), this.shade, this.track.theme === 'city' ? 0.2 : 0.5);
     const block = 24;
     const pieces: THREE.BufferGeometry[] = [];
     for (let bj = 0; bj < ny; bj += block) {
@@ -380,9 +447,10 @@ export class TrackWorld extends World {
     const { half, wall, curb } = t;
 
     // Mown grass from the road edge to just past the wall. Its outer edge dips under the land.
-    const mown = shaded(new THREE.MeshLambertMaterial({ map: grassTexture([96, 122, 58], 40), vertexColors: true }), this.shade, 0.25);
-    const light = new THREE.Color(1.06, 1.06, 1);
-    const dark = new THREE.Color(0.9, 0.93, 0.9);
+    const mown = shaded(new THREE.MeshLambertMaterial({ map: grassTexture(GROUNDS[t.theme].edge, GROUNDS[t.theme].grain), vertexColors: true }), this.shade, 0.25);
+    const { stripes } = GROUNDS[t.theme];
+    const light = stripes ? new THREE.Color(1.06, 1.06, 1) : new THREE.Color(1, 1, 1);
+    const dark = stripes ? new THREE.Color(0.9, 0.93, 0.9) : new THREE.Color(0.98, 0.98, 0.98);
     for (const s of [0, 1] as const) {
       const sign2 = s === 0 ? 1 : -1;
       const across = (i: number): Row[] => {
@@ -395,7 +463,7 @@ export class TrackWorld extends World {
 
     // Road. The middle is darker where cars have laid down rubber.
     const columns = 12;
-    const asphalt = shaded(new THREE.MeshLambertMaterial({ map: tarmacTexture(false), vertexColors: true }), this.shade, 0.18);
+    const asphalt = shaded(new THREE.MeshLambertMaterial({ map: tarmacTexture(false), vertexColors: true }), this.shade, 0.18, this.water);
     const shadeOf = Array.from({ length: columns + 1 }, (_, k) => {
       const f = Math.abs((k / columns) * 2 - 1);
       return new THREE.Color().setScalar(0.72 + 0.26 * Math.min(1, f * f * 1.6));
@@ -412,7 +480,7 @@ export class TrackWorld extends World {
       const long = random() < 0.6 ? 2 : 4 + Math.floor(random() * 16); // short ones are cable crossings
       for (let k = 0; k < long; k++) patches[i + k] = long === 2 ? [-0.98, 0.98] : spanned;
     }
-    const patch = shaded(new THREE.MeshLambertMaterial({ map: tarmacTexture(false), color: 0xb9b9bf, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), this.shade);
+    const patch = shaded(new THREE.MeshLambertMaterial({ map: tarmacTexture(false), color: 0xb9b9bf, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), this.shade, 0, this.water);
     this.add(strip(t, (i) => {
       const p = patches[i];
       return p && [{ side: p[1] * half[i], lift: 0.004 }, { side: p[0] * half[i], lift: 0.004 }];
@@ -458,6 +526,40 @@ export class TrackWorld extends World {
     }
   }
 
+  /** The paved lane beside the straight, its lines, and the wall that keeps it apart from the road. */
+  private buildPitLane(): void {
+    const t = this.track;
+    const { pit, half, wall } = t;
+    const past = (i: number) => { const p = (i - pit.from + t.count) % t.count; return p <= pit.span ? p : -1; };
+    const order = (rows: Row[]) => (pit.sign > 0 ? rows.reverse() : rows);
+    const across = (from: (i: number) => number, to: (i: number) => number, lift: number, only: (p: number) => boolean) => (i: number) => {
+      const p = past(i);
+      const [a, b] = [from(i), to(i)];
+      return p < 0 || !only(p) || b - a < 0.1 ? null : order([{ side: pit.sign * a, lift }, { side: pit.sign * b, lift }]);
+    };
+    const paving = shaded(new THREE.MeshLambertMaterial({ map: tarmacTexture(false), color: 0xc9c9cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), this.shade, 0.1, this.water);
+    this.add(strip(t, across((i) => half[i] - 0.05, (i) => wall[pit.side][i], 0.012, () => true), { step: 1, uv: (a, side) => [a / 24, side / 24] }), paving);
+    const white = new THREE.MeshLambertMaterial({ color: 0xf0efe9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+    const line = (side: number, wide: number, only: (p: number) => boolean) => this.add(strip(t, across(() => side, () => side + wide, 0.016, only), { step: 1 }), white, 1, GROUND_DETAIL);
+    line(pit.lane + 2.05, 0.14, (p) => p > pit.limitFrom && p < pit.limitTo);
+    line(pit.lane + 2.05, 0.14, (p) => (p <= pit.limitFrom || p >= pit.limitTo) && p > 40 && p < pit.span - 40 && p % 6 < 3);
+
+    const barrier = shaded(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.shade);
+    const [pale, bright] = [new THREE.Color(0xd8d6ce), new THREE.Color(0xc8261f)];
+    this.add(strip(t, (i) => {
+      const p = past(i);
+      if (p < pit.wallFrom || p > pit.wallTo) return null;
+      return order([[pit.wallNear, 0], [pit.wallNear + 0.12, 1.05], [pit.wallFar - 0.12, 1.05], [pit.wallFar, 0]].map(([side, lift]) => ({ side: pit.sign * side, lift })));
+    }, { step: 1, flat: true, color: (i, column) => (column === 1 && Math.floor(i / 3) % 2 ? bright : pale) }), barrier);
+    // Tires on both ends of the wall.
+    const cap = new THREE.MeshLambertMaterial({ map: tireWallTexture() });
+    for (const p of [pit.wallFrom, pit.wallTo]) {
+      const end = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.1, 14), cap);
+      end.position.y = 0.55;
+      this.spot(pit.from + p, pit.sign * (pit.wallNear + 0.4)).add(end);
+    }
+  }
+
   /** A fence along the wall line. Tires where there is gravel in front, steel rail everywhere else. */
   private buildWalls(): void {
     const t = this.track;
@@ -493,13 +595,15 @@ export class TrackWorld extends World {
         }
       }
     };
-    fence(false, 0.95, shaded(new THREE.MeshLambertMaterial({ map: railTexture(), alphaTest: 0.5, side: THREE.DoubleSide }), this.shade));
+    if (t.theme === 'city') {
+      fence(false, 1.05, shaded(new THREE.MeshLambertMaterial({ map: barrierTexture(), side: THREE.DoubleSide }), this.shade));
+      fence(false, 3.4, new THREE.MeshLambertMaterial({ map: meshTexture(), alphaTest: 0.35, transparent: true, side: THREE.DoubleSide }));
+    } else fence(false, 0.95, shaded(new THREE.MeshLambertMaterial({ map: railTexture(), alphaTest: 0.5, side: THREE.DoubleSide }), this.shade));
     fence(true, 1.15, shaded(new THREE.MeshLambertMaterial({ map: tireWallTexture(), side: THREE.DoubleSide }), this.shade));
   }
 
-  private buildTrees(trees: Tree[]): void {
-    const geometry = treeGeometry();
-    const simple = farTreeGeometry();
+  /** Plants or rocks, in groups that are drawn simply when far away. */
+  private scatter(trees: Tree[], geometry: THREE.BufferGeometry, simple: THREE.BufferGeometry, size: (t: Tree) => [number, number], tint: (t: Tree) => THREE.Color): void {
     const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const cells = new Map<string, Tree[]>();
     for (const t of trees) {
@@ -512,10 +616,10 @@ export class TrackWorld extends World {
     for (const list of cells.values()) {
       const mesh = new THREE.InstancedMesh(geometry, material, list.length);
       list.forEach((t, i) => {
-        const wide = t.height * (0.9 + 0.25 * t.tone);
-        matrix.compose(new THREE.Vector3(t.x, t.z, -t.y), turn.setFromAxisAngle(up, t.tone * 40), new THREE.Vector3(wide, t.height, wide));
+        const [wide, tall] = size(t);
+        matrix.compose(new THREE.Vector3(t.x, t.z, -t.y), turn.setFromAxisAngle(up, t.tone * 40), new THREE.Vector3(wide, tall, wide));
         mesh.setMatrixAt(i, matrix);
-        mesh.setColorAt(i, new THREE.Color().setHSL(0.27 + 0.06 * t.tone, 0.1, 0.72 + 0.3 * ((t.tone * 7) % 1)));
+        mesh.setColorAt(i, tint(t));
       });
       mesh.computeBoundingSphere();
       const far = new THREE.InstancedMesh(simple, material, list.length);
@@ -555,14 +659,15 @@ export class TrackWorld extends World {
     // Gantry over the line.
     const steel = new THREE.MeshLambertMaterial({ color: 0x24252b });
     const gantry = this.spot(3);
-    const wide = half + t.wall[1][0] - 6;
-    for (const s of [-1, 1]) {
+    const [leftPost, rightPost] = [t.wall[0][3] + 0.7, t.wall[1][3] + 0.7];
+    for (const z of [-leftPost, rightPost]) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.5, 6.4, 0.5), steel);
-      post.position.set(0, 3.2, s * wide);
+      post.position.set(0, 3.2, z);
       gantry.add(post);
     }
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.7, 2.3, wide * 2 + 0.5), steel);
-    beam.position.y = 6;
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.7, 2.3, leftPost + rightPost + 0.5), steel);
+    beam.position.set(0, 6, (rightPost - leftPost) / 2);
+    const wide = half + 4;
     gantry.add(beam);
     for (const face of [-1, 1]) {
       const board = new THREE.Mesh(new THREE.PlaneGeometry(wide * 1.9, 2.1), new THREE.MeshBasicMaterial({ map: sign(t.name.toUpperCase(), '#2b1466', '#d4ff3a', 2048, 180) }));
@@ -571,10 +676,12 @@ export class TrackWorld extends World {
       gantry.add(board);
     }
 
-    // Grandstand on the left, just before the line.
+    // Grandstand opposite the pits, just before the line.
     const random = randomFrom(3);
     const people = new THREE.InstancedMesh(new THREE.BoxGeometry(0.4, 0.75, 0.42), new THREE.MeshLambertMaterial(), 9 * 90);
-    const stand = this.spot(STAND.at, t.wall[0][t.count + STAND.at] + STAND.behind);
+    const out = this.standSide === 0 ? 1 : -1;
+    const stand = this.spot(STAND.at, out * (t.wall[this.standSide][t.count + STAND.at] + STAND.behind));
+    if (out < 0) stand.rotation.y += Math.PI;
     const concrete = new THREE.MeshLambertMaterial({ color: 0x9a9a94 });
     const colors = [0xd4ff3a, 0x7a3df0, 0xf1eee6, 0xc8261f, 0x2f6fd0, 0x2a2b30, 0xe8a13a];
     let n = 0;
@@ -620,7 +727,7 @@ export class TrackWorld extends World {
         const i = info.from - Math.round(distance / t.gap);
         const k = ((i % t.count) + t.count) % t.count;
         const outside = info.turn > 0 ? -1 : 1;
-        const at = this.spot(i, outside * (t.half[k] + 4));
+        const at = this.spot(i, outside * Math.min(t.half[k] + 4, t.wall[outside > 0 ? 0 : 1][k] - 0.9));
         const board = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5).rotateY(-Math.PI / 2), face);
         board.position.y = 1.75;
         const back = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.9, 0.12), post);
@@ -642,7 +749,8 @@ export class TrackWorld extends World {
     places.forEach((i, n) => {
       const k = i % t.count;
       const s = (n % 4 < 2 ? 0 : 1) as 0 | 1;
-      if (t.gravelFrom[s][k] !== Infinity || Math.abs(t.curve[k]) > 0.002 || Math.abs(t.wall[s][(k + 6) % t.count] - t.wall[s][(k - 6 + t.count) % t.count]) > 0.05) return;
+      const p = (k - t.pit.from + t.count) % t.count;
+      if ((s === t.pit.side && p < t.pit.span) || t.gravelFrom[s][k] !== Infinity || Math.abs(t.curve[k]) > 0.002 || Math.abs(t.wall[s][(k + 6) % t.count] - t.wall[s][(k - 6 + t.count) % t.count]) > 0.05) return;
       const at = this.spot(k, (s === 0 ? 1 : -1) * (t.wall[s][k] - 0.12));
       const board = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.05), materials[n % materials.length]);
       board.position.y = 0.55;

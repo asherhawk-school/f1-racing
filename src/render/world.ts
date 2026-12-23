@@ -1,7 +1,7 @@
 /** What every place in the game shares: sky, sun, haze and distant hills. */
 import * as THREE from 'three';
 
-export interface HillLayer { r: number; base: number; tall: number; color: number; seed: number }
+export interface HillLayer { r: number; base: number; tall: number; color: number; seed: number; flat?: boolean }
 
 export interface WorldLook {
   /** Direction toward the sun. */
@@ -30,15 +30,15 @@ export function pictureOf(el: HTMLCanvasElement, repeat = false): THREE.CanvasTe
   return map;
 }
 
-function makeSky(look: WorldLook): THREE.Mesh {
+function makeSky(look: WorldLook): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
-    uniforms: { sun: { value: look.sun }, haze: { value: new THREE.Color(look.haze) } },
+    uniforms: { sun: { value: look.sun }, haze: { value: new THREE.Color(look.haze) }, gloom: { value: 0 } },
     vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
-      varying vec3 vDir; uniform vec3 sun; uniform vec3 haze;
+      varying vec3 vDir; uniform vec3 sun; uniform vec3 haze; uniform float gloom;
       void main() {
         vec3 d = normalize(vDir);
         float h = max(d.y, 0.0);
@@ -49,6 +49,7 @@ function makeSky(look: WorldLook): THREE.Mesh {
         float s = max(dot(d, sun), 0.0);
         c += vec3(1.0, 0.72, 0.42) * (0.28 * pow(s, 8.0) + 0.5 * pow(s, 90.0));
         c += vec3(1.0, 0.9, 0.75) * smoothstep(0.9993, 0.9997, s) * 6.0;
+        c = mix(c, mix(vec3(0.36, 0.40, 0.44), vec3(0.20, 0.23, 0.27), smoothstep(0.0, 0.7, h)), gloom);
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -68,7 +69,9 @@ function makeHills(layers: HillLayer[]): THREE.Group {
     const height = (i: number) => {
       const a = ((i % n) / n) * Math.PI * 2;
       const w = Math.sin(a * 5 + l.seed) + 0.6 * Math.sin(a * 13 + l.seed * 2) + 0.3 * Math.sin(a * 31 + l.seed * 5) + 0.12 * Math.sin(a * 83);
-      return l.base + l.tall * Math.max(0, 0.45 + w * 0.32);
+      const up = Math.max(0, 0.45 + w * 0.32);
+      // Desert hills rise in steps with flat tops.
+      return l.base + l.tall * (l.flat ? Math.floor(up * 4) / 4 + 0.25 * THREE.MathUtils.smoothstep((up * 4) % 1, 0.75, 1) : up);
     };
     for (let i = 0; i < n; i++) {
       const p = (k: number, y: number) => {
@@ -90,12 +93,14 @@ export class World {
   readonly eye = new THREE.Vector3();
   private readonly far = new THREE.Group();
   private readonly light = new THREE.DirectionalLight(0xffdfb8, 3.4);
+  private readonly ambient = new THREE.HemisphereLight(0xbcd3ee, 0x6d6459, 0.8);
+  private readonly sky: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   protected readonly look: WorldLook;
 
   constructor(renderer: THREE.WebGLRenderer, look: WorldLook) {
     this.look = look;
     this.scene.fog = new THREE.Fog(look.haze, look.hazeFrom, look.hazeTo);
-    const sky = makeSky(look);
+    const sky = (this.sky = makeSky(look));
     const pmrem = new THREE.PMREMGenerator(renderer);
     const skyOnly = new THREE.Scene();
     skyOnly.add(sky);
@@ -112,7 +117,19 @@ export class World {
     cam.far = 60;
     this.light.shadow.bias = -0.0004;
     this.light.shadow.normalBias = 0.02;
-    this.scene.add(this.far, this.light, this.light.target, new THREE.HemisphereLight(0xbcd3ee, 0x6d6459, 0.8));
+    this.scene.add(this.far, this.light, this.light.target, this.ambient);
+  }
+
+  /** Clouds from 0 (none) to 1 (dark, with the horizon lost in rain). */
+  setGloom(gloom: number): void {
+    this.sky.material.uniforms.gloom.value = gloom;
+    this.light.intensity = 3.4 * (1 - 0.82 * gloom);
+    this.ambient.intensity = 0.8 + 0.5 * gloom;
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.set(this.look.haze).lerp(new THREE.Color(0x7f8a92), gloom);
+    fog.near = this.look.hazeFrom * (1 - 0.75 * gloom);
+    fog.far = this.look.hazeTo * (1 - 0.55 * gloom);
+    this.far.children[1].visible = gloom < 0.6;
   }
 
   /** How much sun reaches this spot, 0 to 1. */

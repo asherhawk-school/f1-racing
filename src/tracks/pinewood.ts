@@ -35,6 +35,8 @@ export const pinewood: TrackSource = {
     { after: 'Homestead', along: 0.78, height: 40 },
   ],
   startLine: { after: 'Homestead', along: 0.38 },
+  rough: 1,
+  warm: 1,
   pit: { after: 'Homestead', from: 50, to: 590, side: 'right' },
   sectors: [{ after: 'Ripple 4', along: 0.35 }, { after: "Crow's Nest", along: 0.5 }],
   seed: 7,

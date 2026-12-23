@@ -43,6 +43,9 @@ export interface Track {
   name: string;
   about: string;
   theme: Theme;
+  /** How hard the road is on tires, 1 = average. */
+  rough: number;
+  warm: number;
   pit: PitInfo;
   seed: number;
   length: number;
@@ -293,7 +296,7 @@ export function buildTrack(source: TrackSource): Track {
   }
 
   return {
-    id: source.id, name: source.name, about: source.about, theme: source.theme, pit, seed: source.seed, length, count, gap,
+    id: source.id, name: source.name, about: source.about, theme: source.theme, rough: source.rough, warm: source.warm, pit, seed: source.seed, length, count, gap,
     x, y, z, heading, curve, slope, tilt, half, curb, wall, gravelFrom, gravelTo,
     corners: info,
     sectorEnds: source.sectors.map((s) => spot(s) * gap) as [number, number],

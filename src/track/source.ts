@@ -56,6 +56,10 @@ export interface TrackSource {
   /** Extra height points between corners, for crests and dips. */
   hills: (Spot & { height: number })[];
   startLine: Spot;
+  /** How fast the road wears tires. Set so that each tire lasts the laps it should. */
+  rough: number;
+  /** How much the road heats tires. Tight tracks need a grippier surface to keep them warm. */
+  warm: number;
   pit: PitSource;
   /** Where sector 1 and sector 2 end. */
   sectors: [Spot, Spot];

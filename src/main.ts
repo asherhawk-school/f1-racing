@@ -1,4 +1,5 @@
 import './style.css';
+import { readRoute } from './route';
 
-if (location.hash === '#learn') void import('./learn/screen');
+if (readRoute(location.hash).screen === 'learn') void import('./learn/screen');
 else void import('./game');

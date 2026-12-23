@@ -173,6 +173,33 @@ or into a wall, or a car that had to be put back on the road. A pass counts if i
 - R in a race puts you back at the edge of the road once there is a gap.
 - Race settings are saved in the browser. The game now runs on port 5191, because another project used the old one.
 
+## Stages 5 to 8: in progress, not finished
+
+### Stage 5: strategy (playable, not signed off)
+- Built: tire temperature and wear, five compounds, pit lane and stops, AI strategy, radio, tire panel, race penalties, choice of track, weather and tires on the race screen.
+- Three tests fail, see below.
+- "Two strategies within 5 seconds" held in 3 test races, but tire wear was recalibrated after that. Run `npm run races -- --laps 12 --details` again.
+- Wear and heat were set from Pinewood and Harbor Street. Not measured again since, and Redstone's `rough` and `warm` are still 1, a guess.
+
+### Failing tests
+- `race.test.ts`, "nobody moves until the lights go out": one car on cold hard tires does 19 m/s after 4 s, where 25 is expected. Cause not found.
+- `race.test.ts`, "twelve cars race two laps": hit the 60 s time limit on a busy Mac (102 s), so its result is unknown.
+- `traffic.test.ts`, "the field gets past a slow player": one big crash where none is allowed.
+
+### Stage 6: weather (partly built)
+- Built: rain, water on the road that cars dry, forecasts, both wet tires, practice in the rain (`npm run practice -- --track harbor --wet`).
+- Not connected yet: `src/render/weather.ts` (rain, spray, wet road) is never updated by the game, so rain changes the grip but cannot be seen. Wet drivers go in `WET_RACES` in `src/ai/learned/index.ts`.
+- Not tested: whether a well timed stop wins a race.
+
+### Stage 7: full weekend (partly built)
+- Built: Harbor Street and Redstone, with a race driver each, and penalties.
+- Missing: hot-lap drivers for both, qualifying, championship, main menu.
+
+### Stage 8: feel and polish (not started)
+
+### Not looked at in the browser yet
+- Redstone's desert, the pit lane buildings, and a pit stop by the player.
+
 ## Next
 Stage 5: strategy, with tires and pit stops. Not started.
 

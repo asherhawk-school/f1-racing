@@ -22,7 +22,7 @@ export interface Learned {
   track: string;
   /** Changes when the track's layout does, so an old driver is never used on a new road. */
   shape: string;
-  weather: 'dry';
+  weather: 'dry' | 'wet';
   seed: number;
   laps: number;
   /** Practice laps so far, best lap time by then. */
@@ -81,18 +81,29 @@ export interface PracticeOptions {
   every?: number;
   /** Learn a line for racing: a lap only counts if no wheel ever touches grass or gravel. */
   racing?: boolean;
+  /** Learn in the rain with this much water on the road, starting from what was learned in the dry. */
+  wet?: { water: number; from: Skill };
   onRound?: (state: { laps: number; time: number; kept: number; off: number; step: Record<Kind, number> }) => void;
 }
 
-export async function practice({ track, seed, laps: budget, drive: send, round = 48, every = 250, racing = false, onRound }: PracticeOptions): Promise<Learned> {
-  const drive: DriveAll = (jobs) => send(racing ? jobs.map(({ skill, options }) => ({ skill, options: { ...options, onRoad: true } })) : jobs);
+export async function practice({ track, seed, laps: budget, drive: send, round = 48, every = 250, racing = false, wet, onRound }: PracticeOptions): Promise<Learned> {
+  const drive: DriveAll = (jobs) => send(racing || wet ? jobs.map(({ skill, options }) => ({ skill, options: { ...options, onRoad: true, water: wet?.water } })) : jobs);
   const random = randomFrom(seed);
   const normal = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
   const n = markerCount(track);
   const step = { ...FIRST_STEP };
 
   let best = beginner(track, 0.7, racing);
-  const [first] = await drive([{ skill: best, options: {} }]);
+  let [first] = await drive([{ skill: best, options: {} }]);
+  if (wet) {
+    // The dry line, a little more careful each time until it gets round.
+    for (let care = 1; care > 0.6; care -= 0.03) {
+      const all = (v: number[]) => v.map((x) => tidy(x * care));
+      best = { line: wet.from.line, corner: all(wet.from.corner), brake: all(wet.from.brake), drive: all(wet.from.drive) };
+      [first] = await drive([{ skill: best, options: {} }]);
+      if (first.time !== null) break;
+    }
+  }
   if (first.time === null) throw new Error(`The beginner cannot finish a lap: ${first.why} at ${first.at.toFixed(0)} m`);
   let time = first.time;
   let splits = first.splits;
@@ -170,5 +181,5 @@ export async function practice({ track, seed, laps: budget, drive: send, round =
     onRound?.({ laps, time, kept: together.length, off: tries.filter((t) => t.why === 'track limits' || t.why === 'wall').length, step });
   }
   if (history[history.length - 1][0] < laps) history.push([laps, tidy(time)]);
-  return { track: track.id, shape: track.shape, weather: 'dry', seed, laps, history, snapshots };
+  return { track: track.id, shape: track.shape, weather: wet ? 'wet' : 'dry', seed, laps, history, snapshots };
 }

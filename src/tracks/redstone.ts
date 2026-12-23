@@ -29,6 +29,8 @@ export const redstone: TrackSource = {
     { after: 'Sundown', along: 0.5, height: 10 },
   ],
   startLine: { after: 'Sundown', along: 0.3 },
+  rough: 1,
+  warm: 1,
   pit: { after: 'Sundown', from: 90, to: 720, side: 'right' },
   sectors: [{ after: 'Rattle', along: 0.6 }, { after: 'Dust Bowl', along: 0.3 }],
   seed: 33,
